@@ -10,8 +10,8 @@
 // between server refetches from the fetch timestamp + time multiplier, so
 // the seed → sprout → seedling → plant → tree icon visibly advances.
 
-import { useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import { friendlyError } from "./errorText";
 
@@ -294,13 +294,20 @@ function SlitherlinkBoard(props: {
     }
   }, [edges, storageKey]);
 
+  // Hint results are shown in the fixed status slot above the board, so
+  // their panel notice is suppressed to avoid showing the same text twice.
+  const quietNoticeRef = useRef(false);
   const mut = useMutation({
     mutationFn: async (fn: () => Promise<{ message: string }>) => await fn(),
     onSuccess: (r) => {
-      props.onNotice(r.message);
+      if (!quietNoticeRef.current) props.onNotice(r.message);
+      quietNoticeRef.current = false;
       invalidate();
     },
-    onError: (e) => props.onNotice(friendlyError(e)),
+    onError: (e) => {
+      quietNoticeRef.current = false;
+      props.onNotice(friendlyError(e));
+    },
     onSettled: invalidate,
   });
 
@@ -322,7 +329,19 @@ function SlitherlinkBoard(props: {
     queryFn: () => api.quoteAnswerCost({ taskId: task.id, edges: debouncedEdges }),
     enabled: !task.answerRevealed,
     staleTime: 30_000,
+    // Keep showing the last quoted price while the next quote loads, so
+    // the status line text doesn't flicker as edges are tapped.
+    placeholderData: keepPreviousData,
   });
+  // The pay-to-reveal confirmation lives below the board (see render):
+  // opening it must never push the board down mid-game, so bring it into
+  // view explicitly instead.
+  const revealPanelRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!confirmReveal) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    revealPanelRef.current?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "center" });
+  }, [confirmReveal]);
   const revealMut = useMutation({
     mutationFn: async () => await api.revealAnswer({ taskId: task.id, edges: lineEdges }),
     onSuccess: (r) => {
@@ -395,6 +414,9 @@ function SlitherlinkBoard(props: {
     setHistory((h) => [...h.slice(-99), edges]);
     setEdges(next);
     setHighlight(-1);
+    // Status slot returns to the answer price once play resumes; the
+    // slot height is fixed either way, so the board never moves.
+    setCheckMsg("");
   };
   const tapEdge = (e: number, forceX = false) => {
     const cur = edges[e] ?? 0;
@@ -424,21 +446,35 @@ function SlitherlinkBoard(props: {
   const reward = rewardFor(catalog, n, task.timelyLocked, task.hintsUsed, heroBonus);
   const elapsedMs = task.startedAt ? nowMs - task.startedAt : 0;
 
+  // Fixed-height layout above the board: header lines, toolbar grid and
+  // the status slot all keep the same height while playing, so tapping
+  // edges (price updates, solved toggling, hint/check messages) only
+  // changes text — the board and the claim button never jump up/down.
+  const toolBtn = "block-btn h-11 w-full min-w-0 overflow-hidden px-2 text-sm whitespace-nowrap";
   return (
     <div>
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <span className={`rounded border-2 px-2 py-0.5 font-bold ${task.timelyLocked ? "border-[var(--accent)] text-[var(--accent)]" : "border-[var(--gold)] text-[var(--gold)]"}`}>
+      <div className="flex flex-col items-start gap-1.5 text-sm">
+        <span className={`rounded border-2 px-2 py-0.5 font-bold whitespace-nowrap ${task.timelyLocked ? "border-[var(--accent)] text-[var(--accent)]" : "border-[var(--gold)] text-[var(--gold)]"}`}>
           {task.timelyLocked ? "⚡ 即時探險加成（完整物資）" : "🕐 延後探險，物資減少（減半）"}
         </span>
-        <span className="pixel-font">{n}×{n} 數迴・已用 {fmtCountdown(elapsedMs)}</span>
-        <span className="text-[var(--dim)]">完成可得：{rewardText(reward)}{task.hintsUsed > 0 ? `（提示 -${Math.min(50, task.hintsUsed * 10)}%）` : ""}{heroBonus > 0 ? `（英雄加成 +${Math.round(heroBonus * 100)}%）` : ""}</span>
+        <span className="pixel-font tabular-nums">{n}×{n} 數迴・已用 {fmtCountdown(elapsedMs)}</span>
+        <p className="h-5 overflow-hidden whitespace-nowrap text-[var(--dim)]">
+          完成可得：{task.hintsUsed > 0 ? `提示獎勵 -${Math.min(50, task.hintsUsed * 10)}%` : "未用提示"}
+          {heroBonus > 0 ? `・英雄加成 +${Math.round(heroBonus * 100)}%` : ""}
+        </p>
+        <div className="grid w-full grid-cols-2 gap-x-3 tabular-nums sm:grid-cols-4" aria-label={`完成可得：${rewardText(reward)}`}>
+          <span className="h-5 whitespace-nowrap">食物 <strong className="text-[var(--accent)]">+{reward.food}</strong></span>
+          <span className="h-5 whitespace-nowrap">水 <strong className="text-[var(--accent)]">+{reward.water}</strong></span>
+          <span className="h-5 whitespace-nowrap">零件 <strong className="text-[var(--accent)]">+{reward.parts}</strong></span>
+          <span className="h-5 whitespace-nowrap">種子 <strong className="text-[var(--accent)]">+{reward.seeds}</strong></span>
+        </div>
       </div>
 
-      <div className="mt-2 flex flex-wrap gap-2">
+      <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
         <button
           type="button"
           aria-pressed={mode === "line"}
-          className={`block-btn px-3 py-1.5 text-sm ${mode === "line" ? "bg-[var(--accent)] text-[var(--on-accent)]" : "bg-[var(--surface2)]"}`}
+          className={`${toolBtn} ${mode === "line" ? "bg-[var(--accent)] text-[var(--on-accent)]" : "bg-[var(--surface2)]"}`}
           onClick={() => setMode("line")}
         >
           ✏️ 畫線模式
@@ -446,7 +482,7 @@ function SlitherlinkBoard(props: {
         <button
           type="button"
           aria-pressed={mode === "x"}
-          className={`block-btn px-3 py-1.5 text-sm ${mode === "x" ? "bg-[var(--gold)] text-black" : "bg-[var(--surface2)]"}`}
+          className={`${toolBtn} ${mode === "x" ? "bg-[var(--gold)] text-black" : "bg-[var(--surface2)]"}`}
           onClick={() => setMode("x")}
         >
           ✕ 標記模式
@@ -454,12 +490,13 @@ function SlitherlinkBoard(props: {
         <button
           type="button"
           disabled={history.length === 0}
-          className="block-btn bg-[var(--surface2)] px-3 py-1.5 text-sm"
+          className={`${toolBtn} bg-[var(--surface2)]`}
           onClick={() => {
             const prev = history[history.length - 1];
             if (prev) {
               setEdges(prev);
               setHistory(history.slice(0, -1));
+              setCheckMsg("");
             }
           }}
         >
@@ -467,22 +504,25 @@ function SlitherlinkBoard(props: {
         </button>
         <button
           type="button"
-          className="block-btn bg-[var(--surface2)] px-3 py-1.5 text-sm"
+          className={`${toolBtn} bg-[var(--surface2)]`}
           onClick={() => applyEdges(new Array<number>(edgeTotal).fill(0))}
         >
           清除全部
         </button>
         <button
           type="button"
-          className="block-btn bg-[var(--surface2)] px-3 py-1.5 text-sm"
+          className={`${toolBtn} bg-[var(--surface2)]`}
           onClick={() =>
             setCheckMsg(
               clueStats.solved
                 ? "✅ 迴路完成了！按下方「送出領獎」取得物資。"
                 : `已完成 ${clueStats.satisfied}/${clueStats.total} 個數字` +
-                    (clueStats.violated > 0 ? `；有 ${clueStats.violated} 個數字已不可能達成（紅色）` : "") +
-                    (clueStats.branch > 0 ? `；有 ${clueStats.branch} 個點出現分支（一個點最多連 2 條線）` : "") +
-                    (clueStats.dangling > 0 ? `；迴路還有 ${clueStats.dangling} 個未接上的端點` : "") +
+                    (clueStats.violated > 0 ? `・不可能達成 ${clueStats.violated} 個（紅色）` : "") +
+                    (clueStats.branch > 0 ? `・分支點 ${clueStats.branch} 個` : "") +
+                    (clueStats.dangling > 0 ? `・未接端點 ${clueStats.dangling} 個` : "") +
+                    (clueStats.violated === 0 && clueStats.branch === 0 && clueStats.dangling === 0
+                      ? "，迴路尚未接成單一迴路"
+                      : "") +
                     "。",
             )
           }
@@ -492,8 +532,10 @@ function SlitherlinkBoard(props: {
         <button
           type="button"
           disabled={mut.isPending}
-          className="block-btn bg-[var(--surface2)] px-3 py-1.5 text-sm"
-          onClick={() =>
+          aria-label="提示（獎勵 -10%）"
+          className={`${toolBtn} bg-[var(--surface2)]`}
+          onClick={() => {
+            quietNoticeRef.current = true;
             mut.mutate(async () => {
               const r = await api.hintExploration({ taskId: task.id, edges: lineEdges });
               const next = edges.slice();
@@ -501,35 +543,38 @@ function SlitherlinkBoard(props: {
               setHistory((h) => [...h.slice(-99), edges]);
               setEdges(next);
               setHighlight(r.edgeId);
+              setCheckMsg(r.message);
               return r;
-            })
-          }
+            });
+          }}
         >
-          💡 提示（獎勵 -10%）
+          💡 提示（-10%）
         </button>
         {!task.answerRevealed ? (
           <button
             type="button"
             aria-expanded={confirmReveal}
-            className="block-btn bg-[var(--gold)] px-3 py-1.5 text-sm text-black"
+            aria-label={`看答案（付物資${quote.data ? `：${costText(quote.data.cost)}` : ""}）`}
+            className={`${toolBtn} bg-[var(--gold)] text-black`}
             onClick={() => setConfirmReveal((v) => !v)}
           >
-            👁 看答案（付物資{quote.data ? `：${costText(quote.data.cost)}` : "…"}）
+            👁 看答案
           </button>
         ) : (
           <>
             <button
               type="button"
               aria-pressed={showSolution}
-              className="block-btn bg-[var(--gold)] px-3 py-1.5 text-sm text-black"
+              aria-label={`答案${showSolution ? "顯示中" : "已隱藏"}（已付${task.answerCostPaid ? costText(task.answerCostPaid) : "物資"}）`}
+              className={`${toolBtn} bg-[var(--gold)] text-black`}
               onClick={() => setShowSolution((v) => !v)}
             >
-              👁 答案{showSolution ? "顯示中" : "已隱藏"}（已付{task.answerCostPaid ? costText(task.answerCostPaid) : "物資"}）
+              👁 答案{showSolution ? "顯示中" : "已隱藏"}
             </button>
             <button
               type="button"
               disabled={!solution}
-              className="block-btn bg-[var(--surface2)] px-3 py-1.5 text-sm"
+              className={`${toolBtn} bg-[var(--surface2)]`}
               onClick={() => {
                 if (!solution) return;
                 const sol = new Set(solution);
@@ -542,57 +587,35 @@ function SlitherlinkBoard(props: {
           </>
         )}
       </div>
-      {!task.answerRevealed && confirmReveal && (
-        <div className="mt-2 rounded border-2 border-[var(--gold)] bg-[var(--bg)] p-3 text-sm" role="group" aria-label="確認付物資看答案">
-          <p className="font-bold text-[var(--gold)]">👁 付物資看答案</p>
-          {quote.isPending ? (
-            <p className="mt-1">正在依棋盤尺寸與目前進度計算所需物資…</p>
-          ) : quote.error ? (
-            <p className="mt-1 font-bold text-[var(--red)]">價格計算失敗，請稍後再試。</p>
-          ) : quote.data ? (
-            <>
-              <p className="mt-1">
-                所需物資：<strong>{costText(quote.data.cost)}</strong>
-                （{n}×{n} 棋盤、{task.timelyLocked ? "完整獎勵" : "延後減半獎勵"}、目前完成進度約 {Math.round(quote.data.progressRatio * 100)}%
-                {task.hintsUsed > 0 ? `、已用 ${task.hintsUsed} 次提示` : ""}
-                {heroFactors(state).answerDiscount > 0 ? "、黑寡婦情報半價" : ""}；解得越多價格越低）
-              </p>
-              <p className="mt-1 text-[var(--dim)]">
-                目前存量：食物 {Math.floor(state.resources.food ?? 0)}・飲用水 {Math.floor(state.resources.water ?? 0)}・零件 {Math.floor(state.resources.parts ?? 0)}。
-                付款後解答會以淡色線條疊在棋盤上，也可一鍵填入，照著完成仍可領獎；同一題只扣一次。
-              </p>
-              {!quote.data.canAfford && (
-                <p className="mt-1 font-bold text-[var(--red)]" role="alert">
-                  物資不足：{quote.data.missing}。不會扣除任何物資；先解一部分降低價格，或補充物資後再看。
-                </p>
-              )}
-              <div className="mt-2 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  disabled={!quote.data.canAfford || revealMut.isPending}
-                  className="block-btn bg-[var(--gold)] px-4 py-2 text-black"
-                  onClick={() => revealMut.mutate()}
-                >
-                  確認付{costText(quote.data.cost)}看答案
-                </button>
-                <button
-                  type="button"
-                  className="block-btn bg-[var(--surface2)] px-4 py-2"
-                  onClick={() => setConfirmReveal(false)}
-                >
-                  取消，自己解
-                </button>
-              </div>
-            </>
-          ) : null}
-        </div>
-      )}
-      {checkMsg && <p className="mt-2 text-sm font-bold text-[var(--gold)]">{checkMsg}</p>}
 
-      <div className="mx-auto mt-2 w-full max-w-[480px]">
+      {/* Status slot: always rendered at the same height. Solved banner,
+          check/hint messages and the answer price share it, so none of
+          them can push the board or the claim button around. */}
+      <div
+        role="status"
+        className={`mt-2 flex h-12 items-center justify-center rounded border-2 px-3 text-center text-sm font-bold ${
+          clueStats.solved
+            ? "border-[var(--accent)] text-[var(--accent)]"
+            : checkMsg
+              ? "border-[var(--gold)] text-[var(--gold)]"
+              : "border-[var(--border)] text-[var(--dim)]"
+        }`}
+      >
+        <p className="line-clamp-2 leading-5">
+          {clueStats.solved
+            ? `🎉 迴路完成！按下方「送出領獎」領取 ${rewardText(reward)}`
+            : checkMsg
+              ? checkMsg
+              : !task.answerRevealed
+                ? `👁 看答案價格：${quote.data ? costText(quote.data.cost) : "計算中…"}（解得越多越便宜，同一題只扣一次）`
+                : `👁 答案已付${task.answerCostPaid ? costText(task.answerCostPaid) : "物資"}，淡色線條為解答，可一鍵填入後送出領獎。`}
+        </p>
+      </div>
+
+      <div className="mx-auto mt-2 aspect-square w-full max-w-[480px]">
         <svg
           viewBox={`0 0 ${view} ${view}`}
-          className="block w-full rounded border-[3px] border-black bg-[#0a1128]"
+          className="block h-full w-full rounded border-[3px] border-black bg-[#0a1128]"
           role="img"
           aria-label={`${task.sourceName} ${n}×${n} 數迴棋盤`}
         >
@@ -693,16 +716,14 @@ function SlitherlinkBoard(props: {
         </svg>
       </div>
 
-      {clueStats.solved && (
-        <p className="mt-2 text-center text-base font-bold text-[var(--accent)]">
-          🎉 迴路完成！送出即可領取 {rewardText(reward)}
-        </p>
-      )}
-      <div className="mt-2 flex flex-wrap gap-2">
+      {/* Claim area: fixed heights in every state (unsolved / solved /
+          abandon-confirm), so the button never moves while playing. */}
+      <div className="mt-2 grid grid-cols-2 gap-2">
         <button
           type="button"
-          disabled={mut.isPending}
-          className={`block-btn px-5 py-2.5 ${clueStats.solved ? "bg-[var(--accent)] text-[var(--on-accent)]" : "bg-[var(--surface2)]"}`}
+          disabled={mut.isPending || !clueStats.solved}
+          aria-label={clueStats.solved ? `送出領獎，領取 ${rewardText(reward)}` : "送出領獎（完成迴路後可領）"}
+          className={`block-btn col-span-2 h-12 w-full overflow-hidden px-5 text-base whitespace-nowrap ${clueStats.solved ? "bg-[var(--accent)] text-[var(--on-accent)]" : "bg-[var(--surface2)]"}`}
           onClick={() =>
             mut.mutate(async () => {
               const r = await api.submitExploration({ taskId: task.id, edges: lineEdges });
@@ -720,7 +741,7 @@ function SlitherlinkBoard(props: {
         {!confirmAbandon ? (
           <button
             type="button"
-            className="block-btn bg-[var(--surface2)] px-4 py-2.5 text-sm"
+            className="block-btn col-span-2 h-11 w-full overflow-hidden px-4 text-sm whitespace-nowrap bg-[var(--surface2)]"
             onClick={() => setConfirmAbandon(true)}
           >
             放棄本次探險，返回軌道
@@ -730,7 +751,8 @@ function SlitherlinkBoard(props: {
             <button
               type="button"
               disabled={mut.isPending}
-              className="block-btn bg-[var(--red)] px-4 py-2.5 text-sm text-white"
+              aria-label="確定放棄（任務保留）"
+              className="block-btn h-11 w-full min-w-0 overflow-hidden px-2 text-sm whitespace-nowrap bg-[var(--red)] text-white"
               onClick={() => {
                 setConfirmAbandon(false);
                 mut.mutate(async () => {
@@ -744,11 +766,11 @@ function SlitherlinkBoard(props: {
                 });
               }}
             >
-              確定放棄（任務保留）
+              確定放棄
             </button>
             <button
               type="button"
-              className="block-btn bg-[var(--surface2)] px-4 py-2.5 text-sm"
+              className="block-btn h-11 w-full min-w-0 overflow-hidden px-2 text-sm whitespace-nowrap bg-[var(--surface2)]"
               onClick={() => setConfirmAbandon(false)}
             >
               繼續解謎
@@ -756,6 +778,53 @@ function SlitherlinkBoard(props: {
           </>
         )}
       </div>
+      {/* Pay-to-reveal confirmation below the board: opening/closing it
+          only moves content further down the page, never the board. */}
+      {!task.answerRevealed && confirmReveal && (
+        <div ref={revealPanelRef} className="mt-2 scroll-mt-3 rounded border-2 border-[var(--gold)] bg-[var(--bg)] p-3 text-sm" role="group" aria-label="確認付物資看答案">
+          <p className="font-bold text-[var(--gold)]">👁 付物資看答案</p>
+          {quote.isPending ? (
+            <p className="mt-1">正在依棋盤尺寸與目前進度計算所需物資…</p>
+          ) : quote.error ? (
+            <p className="mt-1 font-bold text-[var(--red)]">價格計算失敗，請稍後再試。</p>
+          ) : quote.data ? (
+            <>
+              <p className="mt-1">
+                所需物資：<strong>{costText(quote.data.cost)}</strong>
+                （{n}×{n} 棋盤、{task.timelyLocked ? "完整獎勵" : "延後減半獎勵"}、目前完成進度約 {Math.round(quote.data.progressRatio * 100)}%
+                {task.hintsUsed > 0 ? `、已用 ${task.hintsUsed} 次提示` : ""}
+                {heroFactors(state).answerDiscount > 0 ? "、黑寡婦情報半價" : ""}；解得越多價格越低）
+              </p>
+              <p className="mt-1 text-[var(--dim)]">
+                目前存量：食物 {Math.floor(state.resources.food ?? 0)}・飲用水 {Math.floor(state.resources.water ?? 0)}・零件 {Math.floor(state.resources.parts ?? 0)}。
+                付款後解答會以淡色線條疊在棋盤上，也可一鍵填入，照著完成仍可領獎；同一題只扣一次。
+              </p>
+              {!quote.data.canAfford && (
+                <p className="mt-1 font-bold text-[var(--red)]" role="alert">
+                  物資不足：{quote.data.missing}。不會扣除任何物資；先解一部分降低價格，或補充物資後再看。
+                </p>
+              )}
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={!quote.data.canAfford || revealMut.isPending}
+                  className="block-btn bg-[var(--gold)] px-4 py-2 text-black"
+                  onClick={() => revealMut.mutate()}
+                >
+                  確認付{costText(quote.data.cost)}看答案
+                </button>
+                <button
+                  type="button"
+                  className="block-btn bg-[var(--surface2)] px-4 py-2"
+                  onClick={() => setConfirmReveal(false)}
+                >
+                  取消，自己解
+                </button>
+              </div>
+            </>
+          ) : null}
+        </div>
+      )}
     </div>
   );
 }
@@ -888,13 +957,16 @@ export function ExplorationPanel(props: { state: State; catalog: Catalog; nowMs:
 
   return (
     <section aria-label="探險任務：數迴解謎" className="block-panel mt-3 p-3">
-      <h2 className="pixel-font text-lg font-bold">
-        🪨 探險任務（數迴解謎）
-        {queuedCount > 0 && <span className="ml-2 text-sm text-[var(--gold)]">待處理 {queuedCount} 個</span>}
+      <h2 className="pixel-font text-lg font-bold">🪨 探險任務（數迴解謎）</h2>
+      <p className="mt-0.5 flex h-5 items-center gap-3 overflow-hidden text-sm whitespace-nowrap">
+        {queuedCount > 0 && <span className="font-bold text-[var(--gold)]">待處理 {queuedCount} 個</span>}
         {state.explorationSolvedCount > 0 && (
-          <span className="ml-2 text-sm font-normal text-[var(--dim)]">已完成 {state.explorationSolvedCount} 次探險</span>
+          <span className="text-[var(--dim)]">已完成 {state.explorationSolvedCount} 次探險</span>
         )}
-      </h2>
+        {queuedCount === 0 && state.explorationSolvedCount === 0 && (
+          <span className="text-[var(--dim)]">降落小行星／小星球後在此解謎領物資</span>
+        )}
+      </p>
       <p className="mt-1 text-sm text-[var(--dim)]">
         遇到小行星／小星球時才會出現探險機會。<strong className="text-[var(--accent)]">1 小時內降落探險</strong>完成數迴可得完整物資；
         超過 1 小時沒降落，任務會自動存入<strong className="text-[var(--gold)]">待處理清單</strong>，之後回來再玩、物資減半，不會消失。
@@ -906,7 +978,7 @@ export function ExplorationPanel(props: { state: State; catalog: Catalog; nowMs:
         解不開時可<strong className="text-[var(--gold)]">付動態計算的物資看答案</strong>（解得越多越便宜，同一題只扣一次）。
         探險遭遇也可能遇到<strong className="text-[var(--gold)]">復仇者聯盟英雄</strong>，付物資邀請上船當臨時船員，能力真的生效，停留期滿自動離開。
       </p>
-      {notice && (
+      {!active && notice && (
         <p className="mt-2 rounded border-2 border-[var(--accent)] bg-[var(--surface2)] px-3 py-2 text-sm font-bold" role="status">
           {notice}
         </p>
@@ -925,12 +997,15 @@ export function ExplorationPanel(props: { state: State; catalog: Catalog; nowMs:
             {active.sourceKind === "planet" ? "🪐" : "☄️"} 探險中：{active.sourceName}
           </h3>
           <div className="mt-2">
+            <SlitherlinkBoard task={active} catalog={catalog} state={state} nowMs={nowMs} onNotice={setNotice} />
             <HeroOfferCard task={active} state={state} catalog={catalog} onNotice={setNotice} />
-            <div className="mt-2">
-              <SlitherlinkBoard task={active} catalog={catalog} state={state} nowMs={nowMs} onNotice={setNotice} />
-            </div>
           </div>
         </div>
+      )}
+      {active && notice && (
+        <p className="mt-2 rounded border-2 border-[var(--accent)] bg-[var(--surface2)] px-3 py-2 text-sm font-bold" role="status">
+          {notice}
+        </p>
       )}
 
       {offered.length > 0 && (
