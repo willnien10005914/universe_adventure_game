@@ -1812,7 +1812,7 @@ export function App() {
         {edgeButtons}
         <main className="mx-auto max-w-3xl px-3 pb-10 pt-3 sm:px-4">
           <div className="block-panel flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2">
-            <span className="pixel-font rounded bg-[var(--gold)] px-2 py-1 text-sm font-bold text-black">
+            <span className="pixel-font shrink-0 whitespace-nowrap rounded bg-[var(--gold)] px-4 py-1.5 text-sm font-bold text-black">
               👁 朋友觀看模式（唯讀）
             </span>
             <span className="text-sm text-[var(--dim)]">
@@ -1820,7 +1820,7 @@ export function App() {
             </span>
             <button
               type="button"
-              className="block-btn ml-auto bg-[var(--surface2)] px-3 py-1.5 text-sm"
+              className="block-btn ml-auto shrink-0 whitespace-nowrap bg-[var(--surface2)] px-3 py-1.5 text-sm"
               onClick={() => query.refetch()}
             >
               立即更新進度
@@ -1828,7 +1828,7 @@ export function App() {
             {!spectatorLocked && (
               <button
                 type="button"
-                className="block-btn bg-[var(--bg)] px-3 py-1.5 text-sm"
+                className="block-btn shrink-0 whitespace-nowrap bg-[var(--bg)] px-3 py-1.5 text-sm"
                 onClick={() => setSpectatorMode(false)}
               >
                 回到操控模式
@@ -2032,7 +2032,7 @@ export function App() {
           </label>
           <button
             type="button"
-            className="block-btn ml-auto bg-[var(--gold)] px-3 py-1.5 text-sm text-black"
+            className="block-btn ml-auto min-w-48 shrink-0 whitespace-nowrap bg-[var(--gold)] px-5 py-1.5 text-sm text-black"
             onClick={() => setSpectatorMode(true)}
           >
             👁 朋友觀看模式（唯讀）
