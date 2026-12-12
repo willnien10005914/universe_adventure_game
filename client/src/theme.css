@@ -99,8 +99,31 @@ body {
 .launch-shake { animation: shake 0.12s infinite; }
 .blink { animation: blink-dot 1.2s infinite; }
 
+/* Lounge scene life: crew bobbing, kitchen steam, hero-magic sparkle,
+   and a gentle slide when switching between the three screens. */
+@keyframes bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
+@keyframes steam-rise {
+  0%, 100% { opacity: 0.35; transform: translateY(0); }
+  50% { opacity: 1; transform: translateY(-2px); }
+}
+@keyframes sparkle-pulse {
+  0%, 100% { opacity: 0.25; }
+  50% { opacity: 1; }
+}
+@keyframes screen-in {
+  from { opacity: 0; transform: translateX(var(--screen-from, 24px)); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.bob { animation: bob 1.6s ease-in-out infinite; }
+.steam { animation: steam-rise 1.2s ease-in-out infinite; display: inline-block; }
+.sparkle { animation: sparkle-pulse 1.4s ease-in-out infinite; }
+.screen-enter { animation: screen-in 0.28s ease-out; }
+
 @media (prefers-reduced-motion: reduce) {
-  .launch-flame, .launch-shake, .blink { animation: none; }
+  .launch-flame, .launch-shake, .blink, .bob, .steam, .sparkle, .screen-enter { animation: none; }
 }
 
 @layer base {

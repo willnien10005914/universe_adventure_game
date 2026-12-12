@@ -1029,8 +1029,10 @@ export function GreenhousePanel(props: {
   catalog: Catalog;
   nowMs: number;
   fetchedAt: number;
+  readOnly?: boolean;
 }) {
   const { state, catalog, nowMs, fetchedAt } = props;
+  const readOnly = props.readOnly ?? false;
   const [notice, setNotice] = useState("");
   const [selectedCrop, setSelectedCrop] = useState("lettuce");
   const queryClient = useQueryClient();
@@ -1074,6 +1076,7 @@ export function GreenhousePanel(props: {
       <p className="mt-1 text-sm text-[var(--dim)]">
         種子 {seeds} 包・飲用水 {water} 公升・零件 {parts} 單位。植物隨遊戲時間長大（離線也繼續），
         圖示會從種子 🌰 → 發芽 🌱 → 幼苗 🌿 → 植株 → 成樹／結果；成熟後收成食物，番茄與果樹可多次收成。
+        {readOnly && "（朋友觀看模式：只能看植物長大，不能種植或收成。）"}
       </p>
       {notice && (
         <p className="mt-2 rounded border-2 border-[var(--accent)] bg-[var(--surface2)] px-3 py-2 text-sm font-bold" role="status">
@@ -1107,7 +1110,7 @@ export function GreenhousePanel(props: {
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <button
           type="button"
-          disabled={mut.isPending || parts < 10}
+          disabled={readOnly || mut.isPending || parts < 10}
           className="block-btn bg-[var(--surface2)] px-3 py-1.5 text-sm"
           onClick={() => mut.mutate(async () => await api.exchangeSeeds({}))}
         >
@@ -1131,7 +1134,7 @@ export function GreenhousePanel(props: {
                 <p className="mt-1 text-sm text-[var(--dim)]">第 {i + 1} 格・空</p>
                 <button
                   type="button"
-                  disabled={mut.isPending || !canAfford}
+                  disabled={readOnly || mut.isPending || !canAfford}
                   aria-label={`在第 ${i + 1} 格種植${crop.name}`}
                   className="block-btn mt-2 bg-[var(--accent)] px-3 py-1.5 text-sm text-[var(--on-accent)]"
                   onClick={() =>
@@ -1214,7 +1217,7 @@ export function GreenhousePanel(props: {
               <div className="mt-2 flex flex-wrap justify-center gap-2">
                 <button
                   type="button"
-                  disabled={mut.isPending || !mature}
+                  disabled={readOnly || mut.isPending || !mature}
                   aria-label={`收成第 ${i + 1} 格的${c.name}`}
                   className="block-btn bg-[var(--gold)] px-3 py-1.5 text-sm text-black"
                   onClick={() => mut.mutate(async () => await api.harvestCrop({ plotIndex: i }))}
@@ -1223,7 +1226,7 @@ export function GreenhousePanel(props: {
                 </button>
                 <button
                   type="button"
-                  disabled={mut.isPending}
+                  disabled={readOnly || mut.isPending}
                   aria-label={`移除第 ${i + 1} 格的${c.name}`}
                   className="block-btn bg-[var(--bg)] px-2.5 py-1.5 text-xs text-[var(--red)]"
                   onClick={() => mut.mutate(async () => await api.clearPlot({ plotIndex: i }))}

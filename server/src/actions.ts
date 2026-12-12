@@ -88,10 +88,10 @@ export const PLANETS = [
 ] as const;
 
 export const TECHS = [
-  { id: "shield", name: "能量防護罩", desc: "抵擋太空風暴與外星人攻擊，減少船體損傷。", cost: { rareMetal: 2, parts: 20 } },
+  { id: "shield", name: "能量防護罩", desc: "抵擋太空風暴與外星人反擊，座艙戰鬥時反擊傷害大幅減少。", cost: { rareMetal: 2, parts: 20 } },
   { id: "armor", name: "強化船體裝甲", desc: "以裝甲板與鐵礦加固船體。", cost: { armorplate: 3, iron: 4 } },
-  { id: "laser", name: "雷射武器", desc: "可重複使用的防禦火力，迎戰時不再只靠飛彈。", cost: { laserparts: 2, rareMetal: 1 } },
-  { id: "missileSys", name: "飛彈發射系統", desc: "讓攜帶的飛彈能精準鎖定目標。", cost: { parts: 15, iron: 3 } },
+  { id: "laser", name: "雷射武器", desc: "座艙武器：連發低傷、每發耗電力 5，迎戰時不再只靠飛彈。", cost: { laserparts: 2, rareMetal: 1 } },
+  { id: "missileSys", name: "飛彈發射系統", desc: "座艙武器升級：飛彈命中半徑與傷害提升，精準鎖定弱點。", cost: { parts: 15, iron: 3 } },
   { id: "greenhouse", name: "太空溫室", desc: "種植成長加速 1.5 倍、收成 +25%，食物消耗減半、士氣提升。", cost: { seeds: 2, parts: 10 } },
   { id: "recycler", name: "高效回收系統", desc: "水與氧氣消耗減半。", cost: { parts: 20 } },
   { id: "fusionEngine", name: "核融合引擎", desc: "以氦-3 驅動，0.05 倍光速。", cost: { he3: 5, rareMetal: 2 } },
@@ -156,6 +156,25 @@ export const HEROES = [
   { id: "panther", name: "黑豹", title: "瓦干達國王", ability: "研發材料成本 -25%", desc: "帶來先進科技，研發所需材料大幅減少。", inviteCost: { food: 20, parts: 12 }, stayDays: 14, color: "#15151d", accent: "#cfd6e4" },
 ] as const;
 const heroOf = (id: string) => HEROES.find((h) => h.id === id);
+// Cockpit weapons. Availability and ammo come from research + resources:
+// laser needs the 雷射武器 tech and burns power per shot (fast, low
+// damage); missiles are finite carried ammo (slow, high damage, wider
+// hit radius, boosted further by 飛彈發射系統). The server validates and
+// deducts every shot — ammo/power can never go negative.
+export const WEAPONS = [
+  {
+    id: "laser", name: "雷射炮", requiresTech: "laser", ammoResource: "power",
+    ammoCost: 5, cooldownMs: 800, radius: 0.13, bodyRadius: 0.3,
+    damageWeak: 30, damageCritical: 45, damageGraze: 10,
+    desc: "連發低傷：冷卻 0.8 秒、每發耗電力 5，需先研發雷射武器。",
+  },
+  {
+    id: "missile", name: "飛彈", requiresTech: "", ammoResource: "missiles",
+    ammoCost: 1, cooldownMs: 2500, radius: 0.19, bodyRadius: 0.34,
+    damageWeak: 65, damageCritical: 100, damageGraze: 30,
+    desc: "高傷範圍：冷卻 2.5 秒、每發耗飛彈 1 枚（數量有限）；研發飛彈發射系統後命中半徑與傷害提升。",
+  },
+] as const;
 export const MAX_TEMPORARY_CREW = 3;
 export const WEIGHT_LIMIT_KG = 2200;
 export const CREW_WEIGHT_KG = 90; // per crew member incl. suit & personal gear
@@ -188,6 +207,12 @@ type GameEvent = {
   id: string; kind: string; title: string; desc: string; createdAt?: number; deadlineAt?: number;
   // v7 alien aiming: weak-point centre in 0..1 panel coordinates + shots.
   weakPoint?: { x: number; y: number }; shotsLeft?: number; enemyName?: string;
+  // v8 cockpit combat: enemy HP, a moving weak point (position = weakPoint
+  // reflected inside its bounds by velocity since weakPointAt, computed
+  // identically by server and client), and a server-enforced cooldown.
+  enemyHp?: number; enemyMaxHp?: number;
+  weakPointVel?: { x: number; y: number }; weakPointAt?: number;
+  cooldownUntil?: number;
 };
 // One greenhouse plot. growthSec accumulates crew game-seconds in advance();
 // mature when growthSec >= crop.growDays * 86400.
@@ -293,7 +318,7 @@ const CREW_OS_RECENT = 20;
 // Bump when the state shape grows. loadState merges stored JSON over
 // freshState defaults, so missing fields from older saves get defaults,
 // unknown fields are preserved untouched, and no save ever needs a reset.
-const STATE_VERSION = 7;
+const STATE_VERSION = 8;
 // Real-time window to answer a hazard event (asteroid etc.) before the
 // ship auto-bypasses it. Stored as an absolute deadline timestamp so a
 // frozen/backgrounded client or an offline return still resolves it.
@@ -619,6 +644,49 @@ function processSupplyArrivals(s: State, now: number, commits: string[]): void {
   ];
 }
 
+// ------------------------------------------------------ v8 cockpit combat
+
+export const WEAK_BOUNDS = { minX: 0.2, maxX: 0.8, minY: 0.25, maxY: 0.75 };
+/** Reflect a coordinate inside [lo, hi] (triangle wave) so the weak point
+ *  bounces around the cockpit viewport deterministically. */
+function reflect(v: number, lo: number, hi: number): number {
+  const span = hi - lo;
+  if (span <= 0) return lo;
+  let t = (v - lo) % (2 * span);
+  if (t < 0) t += 2 * span;
+  return lo + (t <= span ? t : 2 * span - t);
+}
+/** Current weak-point position at `now` — the client mirrors this exact
+ *  formula so the glowing weak point it shows is where the server judges. */
+function weakPointAtTime(ev: GameEvent, now: number): { x: number; y: number } {
+  const base = ev.weakPoint ?? { x: 0.5, y: 0.5 };
+  const vel = ev.weakPointVel ?? { x: 0, y: 0 };
+  const dt = Math.max(0, (now - (ev.weakPointAt ?? now)) / 1000);
+  return {
+    x: reflect(base.x + vel.x * dt, WEAK_BOUNDS.minX, WEAK_BOUNDS.maxX),
+    y: reflect(base.y + vel.y * dt, WEAK_BOUNDS.minY, WEAK_BOUNDS.maxY),
+  };
+}
+/** Fill v8 combat fields on an alien event (new spawns and legacy saves
+ *  alike) without touching anything else about the mission. */
+function ensureCombat(ev: GameEvent, now: number, rand: () => number): void {
+  if (ev.kind !== "aliens" && ev.kind !== "alienCreature") return;
+  if (ev.enemyHp === undefined) {
+    ev.enemyMaxHp = 100;
+    ev.enemyHp = 100;
+    ev.shotsLeft = Math.max(ev.shotsLeft ?? 3, 8);
+  }
+  ev.enemyMaxHp = ev.enemyMaxHp ?? 100;
+  ev.weakPoint = ev.weakPoint ?? { x: 0.5, y: 0.5 };
+  if (!ev.weakPointVel) {
+    const speed = 0.05 + rand() * 0.06;
+    const angle = rand() * Math.PI * 2;
+    ev.weakPointVel = { x: Math.cos(angle) * speed, y: Math.sin(angle) * speed * 0.7 };
+  }
+  ev.weakPointAt = ev.weakPointAt ?? ev.createdAt ?? now;
+  ev.enemyName = ev.enemyName ?? (ev.kind === "aliens" ? "外星飛船" : "外星生物");
+}
+
 /** Advance the mission by real elapsed time. Returns commit messages. */
 function advance(s: State, now: number): string[] {
   const commits: string[] = [];
@@ -810,8 +878,15 @@ function advance(s: State, now: number): string[] {
             ...(ev.kind === "aliens" || ev.kind === "alienCreature"
               ? {
                   weakPoint: { x: 0.25 + rng(s) * 0.5, y: 0.3 + rng(s) * 0.4 },
-                  shotsLeft: 3,
+                  shotsLeft: 8,
                   enemyName: ev.kind === "aliens" ? "外星飛船" : "外星生物",
+                  enemyHp: 100,
+                  enemyMaxHp: 100,
+                  weakPointVel: {
+                    x: (rng(s) - 0.5) * 0.16,
+                    y: (rng(s) - 0.5) * 0.11,
+                  },
+                  weakPointAt: now,
                 }
               : {}),
           };
@@ -933,6 +1008,9 @@ async function loadState(ctx: Ctx): Promise<State> {
   merged.endReason = parsed.endReason ?? null;
   merged.worldEconomy = parsed.worldEconomy ?? null;
   merged.earthNews = Array.isArray(parsed.earthNews) ? parsed.earthNews : [];
+  // v8: a legacy alien event gains HP / moving weak point / shot window so
+  // the cockpit can fight it; the mission itself is untouched.
+  if (merged.pendingEvent) ensureCombat(merged.pendingEvent, Date.now(), () => 0.5);
   return merged;
 }
 
@@ -996,6 +1074,9 @@ const stateSchema = z.object({
     createdAt: z.number().optional(), deadlineAt: z.number().optional(),
     weakPoint: z.object({ x: z.number(), y: z.number() }).optional(),
     shotsLeft: z.number().optional(), enemyName: z.string().optional(),
+    enemyHp: z.number().optional(), enemyMaxHp: z.number().optional(),
+    weakPointVel: z.object({ x: z.number(), y: z.number() }).optional(),
+    weakPointAt: z.number().optional(), cooldownUntil: z.number().optional(),
   }).nullable(),
   eventFlags: z.array(z.string()),
   earthGameSec: z.number(),
@@ -1124,6 +1205,11 @@ const catalogSchema = z.object({
     id: z.string(), name: z.string(), diameterKm: z.number(), color: z.string(), accent: z.string(),
     type: z.string(), ring: z.string(), features: z.string(),
   })),
+  weapons: z.array(z.object({
+    id: z.string(), name: z.string(), requiresTech: z.string(), ammoResource: z.string(),
+    ammoCost: z.number(), cooldownMs: z.number(), radius: z.number(), bodyRadius: z.number(),
+    damageWeak: z.number(), damageCritical: z.number(), damageGraze: z.number(), desc: z.string(),
+  })),
   explorationRewards: z.array(
     z.object({
       size: z.number(), food: z.number(), water: z.number(), parts: z.number(), seeds: z.number(),
@@ -1144,6 +1230,7 @@ const catalog = {
   heroes: HEROES.map((h) => ({ ...h, inviteCost: { ...h.inviteCost } })),
   maxTemporaryCrew: MAX_TEMPORARY_CREW,
   planets: PLANETS.map((pl) => ({ ...pl })),
+  weapons: WEAPONS.map((w) => ({ ...w })),
   explorationRewards: EXPLORATION_SIZES.map((size) => ({
     size,
     ...(EXPLORATION_REWARDS[size] ?? { food: 40, water: 50, parts: 8, seeds: 1 }),
@@ -2505,65 +2592,136 @@ export const Actions = {
 
   fireLaser: defineAction({
     description:
-      "雷射瞄準射擊：對外星飛船／外星生物事件的弱點發射（x、y 為瞄準面板 0–1 座標）。需研發雷射武器（耗電力 5）或有飛彈（耗 1 枚、判定較寬）。命中得獎勵，未命中船體受損，最多 3 發，逾時事件自動繞過不卡航行。",
+      "座艙武器射擊：對外星飛船／外星生物的移動弱點開火（x、y 為座艙畫面 0–1 座標，weapon 選 laser 雷射或 missile 飛彈，省略時沿用舊行為：有雷射用雷射、否則用飛彈）。雷射需研發雷射武器、每發耗電力 5、冷卻 0.8 秒、連發低傷；飛彈每發耗 1 枚、冷卻 2.5 秒、高傷且命中半徑較寬，研發飛彈發射系統再提升。命中弱點核心獎勵最高、擦傷船身有少量傷害、未命中遭反擊（防護罩／裝甲／雷神減少反擊傷害）。敵方有血量，擊毀得獎勵；彈藥與電力由伺服器驗證扣除、不會負數；逾時事件自動繞過不卡航行。回報 weapon、tier、damage、enemyHp、shotsLeft、cooldownMs 與剩餘彈藥。",
     request: z.object({
       token: tokenField,
       x: z.number().min(0).max(1),
       y: z.number().min(0).max(1),
+      weapon: z.enum(["laser", "missile"]).optional(),
     }),
-    response: z.object({ ok: z.boolean(), hit: z.boolean(), message: z.string() }),
+    response: z.object({
+      ok: z.boolean(), hit: z.boolean(), message: z.string(),
+      weapon: z.string(), tier: z.enum(["critical", "weak", "graze", "miss"]),
+      damage: z.number(), enemyHp: z.number(), enemyMaxHp: z.number(),
+      shotsLeft: z.number(), cooldownMs: z.number(),
+      missiles: z.number(), power: z.number(), defeated: z.boolean(),
+    }),
     async handler(ctx, args) {
       await requireControl(ctx, args.token);
       const s = await tick(ctx);
+      const now = Date.now();
       const ev = s.pendingEvent;
       if (!ev || (ev.kind !== "aliens" && ev.kind !== "alienCreature")) {
-        throw new Error("目前沒有可瞄準的外星目標。");
+        throw new Error("目前沒有可瞄準的外星目標。平時可在座艙練習瞄準（不耗彈藥）。");
       }
+      ensureCombat(ev, now, () => rng(s));
       const hasLaser = s.tech.includes("laser");
-      const missiles = res(s, "missiles");
-      if (!hasLaser && missiles <= 0) {
-        throw new Error("沒有可用武器：研發雷射武器或攜帶飛彈才能瞄準射擊；現在只能逃跑、繞行或付物資引開對方。");
+      const weaponId = args.weapon ?? (hasLaser ? "laser" : "missile");
+      const weapon = WEAPONS.find((w) => w.id === weaponId) ?? WEAPONS[0];
+      // Availability + ammo, validated before anything is deducted.
+      if (weaponId === "laser" && !hasLaser) {
+        throw new Error("尚未研發雷射武器，無法使用雷射炮；請改用飛彈，或回主畫面研發雷射武器。");
       }
-      if (hasLaser && res(s, "power") < 5) throw new Error("電力不足，雷射發射需要 5 單位電力。");
-      if (hasLaser) s.resources.power = res(s, "power") - 5;
-      else s.resources.missiles = missiles - 1;
-      const wp = ev.weakPoint ?? { x: 0.5, y: 0.5 };
+      const ammoBefore = res(s, weapon.ammoResource);
+      if (ammoBefore < weapon.ammoCost) {
+        throw new Error(
+          weaponId === "laser"
+            ? `電力不足，雷射發射需要 ${weapon.ammoCost} 單位電力（目前 ${Math.floor(ammoBefore)}）。`
+            : `飛彈已用完（剩 0 枚），無法發射；${hasLaser ? "請改用雷射炮" : "也尚未研發雷射武器，只能逃跑、繞行或付物資引開對方"}。`,
+        );
+      }
+      if (ev.cooldownUntil && now < ev.cooldownUntil) {
+        throw new Error(`武器冷卻中，還需 ${((ev.cooldownUntil - now) / 1000).toFixed(1)} 秒才能再發射。`);
+      }
+      s.resources[weapon.ammoResource] = Math.max(0, ammoBefore - weapon.ammoCost);
+      ev.cooldownUntil = now + weapon.cooldownMs;
+      ev.shotsLeft = Math.max(0, (ev.shotsLeft ?? 8) - 1);
+
+      const missileSys = s.tech.includes("missileSys");
+      const radius = weapon.radius + (weaponId === "missile" && missileSys ? 0.05 : 0);
+      const bodyRadius = weapon.bodyRadius + (weaponId === "missile" && missileSys ? 0.04 : 0);
+      const wp = weakPointAtTime(ev, now);
       const dist = Math.hypot(args.x - wp.x, args.y - wp.y);
-      const radius = hasLaser ? 0.13 : 0.19;
       const enemy = ev.enemyName ?? "外星目標";
+      const tier: "critical" | "weak" | "graze" | "miss" =
+        dist <= 0.05 ? "critical" : dist <= radius ? "weak" : dist <= bodyRadius ? "graze" : "miss";
+      const sysBonus = weaponId === "missile" && missileSys ? 15 : 0;
+      const damage =
+        tier === "critical" ? weapon.damageCritical + sysBonus
+        : tier === "weak" ? weapon.damageWeak + sysBonus
+        : tier === "graze" ? weapon.damageGraze + Math.round(sysBonus / 2)
+        : 0;
+      ev.enemyHp = Math.max(0, (ev.enemyHp ?? 100) - damage);
+      const defeated = ev.enemyHp <= 0;
+      const defense = (s.tech.includes("shield") ? 0.45 : 1) * (s.tech.includes("armor") ? 0.6 : 1) * (heroPresent(s, "thor") ? 0.5 : 1);
       let message: string;
-      let hit = false;
-      if (dist <= radius) {
-        hit = true;
-        const critical = dist <= 0.05;
+      if (defeated) {
+        const critical = tier === "critical";
         const lootParts = (critical ? 30 : 15) + Math.round(rng(s) * 15);
         s.resources.parts = res(s, "parts") + lootParts;
         s.elements.rareMetal = elem(s, "rareMetal") + (critical ? 2 : 1);
         s.resources.food = res(s, "food") + 20;
         s.alienVictories += 1;
         s.pendingEvent = null;
-        message = `🎯 ${hasLaser ? "雷射" : "飛彈"}${critical ? "正中弱點核心" : "命中弱點"}！${enemy}退散，回收零件 +${lootParts}、稀有金屬 +${critical ? 2 : 1}、食物 +20。`;
-      } else {
-        ev.shotsLeft = (ev.shotsLeft ?? 3) - 1;
-        const defense = (s.tech.includes("shield") ? 0.45 : 1) * (s.tech.includes("armor") ? 0.6 : 1) * (heroPresent(s, "thor") ? 0.5 : 1);
+        message = `🎯 ${weapon.name}${critical ? "正中弱點核心" : "命中弱點"}（傷害 ${damage}）！${enemy}被擊退，回收零件 +${lootParts}、稀有金屬 +${critical ? 2 : 1}、食物 +20。`;
+      } else if (tier === "miss") {
         const dmg = Math.round((6 + rng(s) * 8) * defense);
         s.hull = clamp(s.hull - dmg, 1, 100);
         for (const c of aliveCrew(s)) c.health = clamp(c.health - 3, 0, 100);
         if (ev.shotsLeft <= 0) {
           s.pendingEvent = null;
-          message = `💥 未命中弱點（偏離 ${Math.round(dist * 100)}%），${enemy}反擊，船體受損 ${dmg}%，武器過熱只能脫離戰場。`;
+          message = `💥 ${weapon.name}未命中（偏離弱點 ${Math.round(dist * 100)}%），${enemy}反擊，船體受損 ${dmg}%，武器過熱只能脫離戰場。`;
         } else {
-          message = `💥 未命中弱點（偏離 ${Math.round(dist * 100)}%，命中半徑 ${Math.round(radius * 100)}%），${enemy}反擊，船體受損 ${dmg}%。還剩 ${ev.shotsLeft} 發，瞄準發光的弱點再射！`;
+          message = `💥 ${weapon.name}未命中（偏離弱點 ${Math.round(dist * 100)}%，命中半徑 ${Math.round(radius * 100)}%），${enemy}反擊，船體受損 ${dmg}%（防護罩／裝甲已減傷）。敵方血量 ${ev.enemyHp}/${ev.enemyMaxHp}，還剩 ${ev.shotsLeft} 發射擊窗口，弱點正在移動，瞄準發光處再射！`;
         }
+      } else {
+        // Graze still draws a lighter counterattack; weak/critical hits
+        // stagger the enemy so it cannot answer this round.
+        let counterText = "";
+        if (tier === "graze") {
+          const dmg = Math.round((3 + rng(s) * 5) * defense);
+          s.hull = clamp(s.hull - dmg, 1, 100);
+          counterText = `${enemy}擦傷後反擊，船體受損 ${dmg}%。`;
+        }
+        if (ev.shotsLeft <= 0) {
+          s.pendingEvent = null;
+          message = `🎯 ${weapon.name}${tier === "critical" ? "正中弱點核心" : tier === "weak" ? "命中弱點" : "擦傷船身"}（傷害 ${damage}），但武器過熱，${enemy}帶傷撤退。${counterText}`;
+          s.alienVictories += 1;
+        } else {
+          message = `🎯 ${weapon.name}${tier === "critical" ? "正中弱點核心" : tier === "weak" ? "命中弱點" : "擦傷船身"}（傷害 ${damage}）！${enemy}血量剩 ${ev.enemyHp}/${ev.enemyMaxHp}，還剩 ${ev.shotsLeft} 發射擊窗口。${counterText}弱點位置已改變，繼續瞄準！`;
+        }
+      }
+      // The enemy evades after every non-lethal shot: new weak-point
+      // anchor (where it is now) + a fresh velocity, from this instant.
+      if (s.pendingEvent === ev) {
+        ev.weakPoint = wp;
+        const speed = 0.05 + rng(s) * 0.07;
+        const angle = rng(s) * Math.PI * 2;
+        ev.weakPointVel = { x: Math.cos(angle) * speed, y: Math.sin(angle) * speed * 0.7 };
+        ev.weakPointAt = now;
       }
       s.lastSummary = message;
       const deathCommits: string[] = [];
-      processDeaths(s, Date.now(), "因外星戰鬥重傷不治", deathCommits);
+      processDeaths(s, now, "因外星戰鬥重傷不治", deathCommits);
       await saveState(ctx, s);
-      await addCommit(ctx, `武器射擊：${message}`);
+      await addCommit(ctx, `座艙武器射擊：${message}`);
       for (const m of deathCommits) await addCommit(ctx, m);
       ctx.invalidateQueries();
-      return { ok: true, hit, message };
+      return {
+        ok: true,
+        hit: tier !== "miss",
+        message,
+        weapon: weaponId,
+        tier,
+        damage,
+        enemyHp: ev.enemyHp ?? 0,
+        enemyMaxHp: ev.enemyMaxHp ?? 100,
+        shotsLeft: ev.shotsLeft ?? 0,
+        cooldownMs: weapon.cooldownMs,
+        missiles: Math.floor(res(s, "missiles")),
+        power: Math.floor(res(s, "power")),
+        defeated,
+      };
     },
   }),
 

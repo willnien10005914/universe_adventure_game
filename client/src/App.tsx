@@ -3,7 +3,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { api, type ApiResponse } from "./api";
 import { ExplorationPanel, GreenhousePanel, HeroIcon, heroFactors } from "./gamePanels";
-import { LaserAim, PlanetExplorer, SurvivalPanel } from "./survivalPanels";
+import { SurvivalPanel, drawPlanet } from "./survivalPanels";
+import { CockpitScreen } from "./cockpit";
+import { LoungeScene } from "./lounge";
 import { friendlyError } from "./errorText";
 
 type Data = ApiResponse<typeof api, "getState">;
@@ -384,6 +386,13 @@ const BODY_DEST: Record<string, string> = {
   "地球": "earth", "月球": "moon", "火星": "mars", "黃帶區": "belt", "木星": "jupiter",
   "土星": "saturn", "古柏帶": "kuiper", "歐特雲": "oort", "比鄰星": "proxima",
 };
+// Map body name -> catalog planet id for the merged in-map zoom view:
+// clicking a planet on the map zooms straight into its blocky surface
+// inside this same map panel (no separate planet-explorer section).
+const BODY_PLANET: Record<string, string> = {
+  "水星": "mercury", "金星": "venus", "地球": "earth", "月球": "moon", "火星": "mars",
+  "木星": "jupiter", "土星": "saturn", "天王星": "uranus", "海王星": "neptune",
+};
 
 function anchorUnit(layer: number, destId: string): { ux: number; uy: number } {
   const a = (DEST_ANCHORS[layer] ?? DEST_ANCHORS[0]!)[destId] ?? { frac: 0.1, angle: -0.7 };
@@ -415,8 +424,25 @@ function UniverseMap(props: {
   onSelectRocket: () => void;
   onSelectDest: (id: string) => void;
   onClearSelection: () => void;
+  planetFocus: string | null; // catalog planet id zoomed inside the map
+  setPlanetFocus: (id: string | null) => void;
 }) {
-  const { state, catalog, layer, setLayer, traveledKm, selected, onSelectRocket, onSelectDest, onClearSelection } = props;
+  const { state, catalog, layer, setLayer, traveledKm, selected, onSelectRocket, onSelectDest, onClearSelection, planetFocus, setPlanetFocus } = props;
+  const [planetZoom, setPlanetZoom] = useState(1);
+  const [planetPan, setPlanetPan] = useState({ x: 0, y: 0 });
+  const planetCanvasRef = useRef<HTMLCanvasElement>(null);
+  const planetDrag = useRef<{ x: number; y: number } | null>(null);
+  const focusPlanet = planetFocus
+    ? catalog.planets.find((pl) => pl.id === planetFocus) ?? null
+    : null;
+  useEffect(() => {
+    setPlanetZoom(1);
+    setPlanetPan({ x: 0, y: 0 });
+  }, [planetFocus]);
+  useEffect(() => {
+    const canvas = planetCanvasRef.current;
+    if (canvas && focusPlanet) drawPlanet(canvas, focusPlanet, planetZoom, planetPan);
+  }, [focusPlanet, planetZoom, planetPan]);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 360, h: 340 });
@@ -424,7 +450,7 @@ function UniverseMap(props: {
   const [follow, setFollow] = useState(false);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const dragInfo = useRef<{ moved: number; pinchDist: number }>({ moved: 0, pinchDist: 0 });
-  const hitTargets = useRef<{ id: string; x: number; y: number; r: number }[]>([]);
+  const hitTargets = useRef<{ id: string; x: number; y: number; r: number; planetId?: string }[]>([]);
 
   useEffect(() => {
     const el = wrapRef.current;
@@ -490,7 +516,7 @@ function UniverseMap(props: {
     const cy = size.h / 2 + view.oy;
     const baseR = Math.min(size.w, size.h) * 0.42 * view.scale;
     const px = (u: { ux: number; uy: number }) => ({ x: cx + u.ux * baseR, y: cy + u.uy * baseR });
-    const hits: { id: string; x: number; y: number; r: number }[] = [];
+    const hits: { id: string; x: number; y: number; r: number; planetId?: string }[] = [];
     // orbit rings
     ctx.strokeStyle = "rgba(120,150,220,0.25)";
     ctx.lineWidth = 1;
@@ -505,7 +531,7 @@ function UniverseMap(props: {
     ctx.font = "bold 12px 'Noto Sans TC', sans-serif";
     ctx.textAlign = "center";
     ctx.fillText(L.center, cx, cy + Math.max(10, baseR * 0.07) + 16);
-    if (layer === 0) hits.push({ id: "earth", x: cx, y: cy, r: 40 });
+    hits.push({ id: layer === 0 ? "earth" : "sun", x: cx, y: cy, r: 40, planetId: layer === 0 ? "earth" : "sun" });
     // bodies
     for (const b of L.bodies) {
       const bx = cx + Math.cos(b.angle) * baseR * b.frac;
@@ -553,7 +579,10 @@ function UniverseMap(props: {
       ctx.font = "11px 'Noto Sans TC', sans-serif";
       ctx.fillText(b.diameterKm ? `${b.name} ${b.diameterKm.toLocaleString()}km` : b.name, bx, by + br + 14);
       const destId = BODY_DEST[b.name];
-      if (destId) hits.push({ id: destId, x: bx, y: by, r: 36 });
+      const planetId = BODY_PLANET[b.name];
+      if (destId || planetId) {
+        hits.push({ id: destId ?? planetId!, x: bx, y: by, r: 36, planetId });
+      }
     }
     // Earth marker on layers where Earth is not already a body/center, so
     // the rocket's home is always labeled (never confused with the Sun).
@@ -564,7 +593,7 @@ function UniverseMap(props: {
       ctx.fillStyle = "#bcd8ff";
       ctx.font = "11px 'Noto Sans TC', sans-serif";
       ctx.fillText("地球・台北", e.x, e.y + 18);
-      hits.push({ id: "earth", x: e.x, y: e.y, r: 36 });
+      hits.push({ id: "earth", x: e.x, y: e.y, r: 36, planetId: "earth" });
     }
     // Moon marker next to Earth on the inner-system layer
     if (layer === 1) {
@@ -573,7 +602,7 @@ function UniverseMap(props: {
       ctx.fillStyle = "#dbe6ff";
       ctx.font = "11px 'Noto Sans TC', sans-serif";
       ctx.fillText("月球", m.x, m.y - 10);
-      hits.push({ id: "moon", x: m.x, y: m.y, r: 36 });
+      hits.push({ id: "moon", x: m.x, y: m.y, r: 36, planetId: "moon" });
     }
     // discovered planets (inner layers)
     if (layer <= 2) {
@@ -749,7 +778,14 @@ function UniverseMap(props: {
         const hit = sorted.find((t) => Math.hypot(x - t.x, y - t.y) <= t.r);
         if (!hit) onClearSelection();
         else if (hit.id === "rocket") onSelectRocket();
-        else onSelectDest(hit.id);
+        else {
+          // Clicking a planet selects its destination (when it is one)
+          // and zooms into its surface right here in the map.
+          if (BODY_DEST[Object.keys(BODY_DEST).find((k) => BODY_DEST[k] === hit.id) ?? ""]) {
+            onSelectDest(hit.id);
+          }
+          if (hit.planetId) setPlanetFocus(hit.planetId);
+        }
       }
     }
   };
@@ -770,6 +806,145 @@ function UniverseMap(props: {
   };
 
   const L = LAYERS[layer] ?? LAYERS[0]!;
+
+  // True linear diameter comparison, merged into the map panel: clicking
+  // any planet zooms into its procedural blocky surface in this same
+  // panel. (Sun excluded from the strip: 109x Earth; chip below instead.)
+  const earthPlanet = catalog.planets.find((pl) => pl.id === "earth");
+  const planetStrip = (
+    <div className="mt-2 rounded border-2 border-[var(--border)] bg-[var(--bg)] px-2 py-2" aria-label="星球直徑真實比例對照（點星球放大）">
+      <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
+        {catalog.planets.filter((pl) => pl.id !== "sun").map((pl) => {
+          const px = Math.max(5, (pl.diameterKm / 139820) * 88);
+          const active = planetFocus === pl.id;
+          return (
+            <button
+              key={pl.id}
+              type="button"
+              aria-label={`比例對照放大${pl.name}，直徑 ${pl.diameterKm.toLocaleString()} 公里`}
+              aria-pressed={active}
+              className="flex flex-col items-center gap-1"
+              onClick={() => setPlanetFocus(active ? null : pl.id)}
+            >
+              <span
+                className="block rounded-full border-2"
+                style={{
+                  width: px, height: px, background: pl.color,
+                  borderColor: active ? "var(--gold)" : "#000",
+                  boxShadow: pl.id === "saturn" ? "0 0 0 5px rgba(232,210,154,0.45)" : undefined,
+                }}
+                aria-hidden
+              />
+              <span className={`text-[11px] ${active ? "font-bold text-[var(--gold)]" : "text-[var(--dim)]"}`}>
+                {pl.name}
+              </span>
+              <span className="pixel-font text-[10px] text-[var(--dim)]">{pl.diameterKm.toLocaleString()} km</span>
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          aria-label="放大太陽，直徑 1,392,700 公里"
+          aria-pressed={planetFocus === "sun"}
+          className={`block-btn px-2.5 py-1 text-sm ${planetFocus === "sun" ? "bg-[var(--gold)] text-black" : "bg-[var(--surface2)]"}`}
+          onClick={() => setPlanetFocus(planetFocus === "sun" ? null : "sun")}
+        >
+          ☀ 太陽 1,392,700 km
+        </button>
+      </div>
+      <p className="mt-1 text-[11px] text-[var(--dim)]">
+        星球真實直徑線性比例（木星約地球 11 倍寬；太陽約 109 倍，放不進對照條；月球、水星等小天體有最小顯示尺寸，實際比例以標示直徑為準）。點地圖上的星球或這裡的星球，
+        就在地圖內連續放大看方塊地表細節；土星光環、木星大紅斑、天王／海王淡環都在。
+      </p>
+    </div>
+  );
+
+  if (focusPlanet) {
+    const ratio = earthPlanet ? focusPlanet.diameterKm / earthPlanet.diameterKm : 1;
+    const detailLabel =
+      planetZoom < 1.6 ? "全貌：條紋／光環／大陸輪廓"
+        : planetZoom < 3 ? "放大：雲層、隕石坑、極冠浮現"
+          : planetZoom < 5 ? "再放大：方塊地表紋理變細"
+            : "極近：地表細節（地球可見城市燈火）";
+    return (
+      <div>
+        <div className="relative overflow-hidden rounded border-[3px] border-black">
+          <canvas
+            ref={planetCanvasRef}
+            width={720}
+            height={460}
+            className="pixelated block w-full cursor-grab touch-none active:cursor-grabbing"
+            role="img"
+            aria-label={`${focusPlanet.name}放大畫面，${focusPlanet.features}，目前放大 ${planetZoom.toFixed(1)} 倍，可拖曳平移`}
+            onPointerDown={(e) => {
+              (e.target as HTMLCanvasElement).setPointerCapture(e.pointerId);
+              planetDrag.current = { x: e.clientX, y: e.clientY };
+            }}
+            onPointerMove={(e) => {
+              if (!planetDrag.current) return;
+              const rect = (e.target as HTMLCanvasElement).getBoundingClientRect();
+              const scaleX = 720 / rect.width, scaleY = 460 / rect.height;
+              setPlanetPan((pan) => ({
+                x: pan.x + (e.clientX - planetDrag.current!.x) * scaleX,
+                y: pan.y + (e.clientY - planetDrag.current!.y) * scaleY,
+              }));
+              planetDrag.current = { x: e.clientX, y: e.clientY };
+            }}
+            onPointerUp={() => { planetDrag.current = null; }}
+            onPointerCancel={() => { planetDrag.current = null; }}
+            onWheel={(e) => setPlanetZoom((z) => Math.min(8, Math.max(1, z * (e.deltaY < 0 ? 1.12 : 0.89))))}
+          />
+          <div className="pointer-events-none absolute left-2 top-2 rounded bg-black/60 px-2 py-1 text-xs">
+            <span className="pixel-font font-bold text-[var(--gold)]">
+              🪐 {focusPlanet.name}・直徑 {focusPlanet.diameterKm.toLocaleString()} km
+            </span>
+            <span className="ml-2 text-[var(--dim)]">
+              地球的 {ratio >= 1 ? `${ratio.toFixed(1)} 倍` : `${ratio.toFixed(2)} 倍`}・{focusPlanet.type}・{focusPlanet.ring}
+            </span>
+          </div>
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className="block-btn bg-[var(--orange)] px-3 py-1.5 text-sm text-black"
+            onClick={() => setPlanetFocus(null)}
+          >
+            ← 回宇宙地圖
+          </button>
+          <span className="text-sm text-[var(--dim)]">{focusPlanet.features}</span>
+        </div>
+        <div className="mt-1 flex items-center gap-2">
+          <button
+            type="button" aria-label="縮小星球"
+            className="block-btn bg-[var(--surface2)] px-3 py-1 text-lg"
+            onClick={() => setPlanetZoom((z) => Math.max(1, z / 1.4))}
+          >−</button>
+          <input
+            type="range" min={1} max={8} step={0.1} value={planetZoom}
+            aria-label="星球放大倍率"
+            className="min-w-0 flex-1 accent-[var(--gold)]"
+            onChange={(e) => setPlanetZoom(Number(e.target.value))}
+          />
+          <button
+            type="button" aria-label="放大星球看細節"
+            className="block-btn bg-[var(--gold)] px-3 py-1 text-lg text-black"
+            onClick={() => setPlanetZoom((z) => Math.min(8, z * 1.4))}
+          >＋</button>
+          <span className="pixel-font text-sm font-bold">{planetZoom.toFixed(1)}x</span>
+          <button
+            type="button"
+            className="block-btn bg-[var(--surface2)] px-2.5 py-1 text-sm"
+            onClick={() => { setPlanetZoom(1); setPlanetPan({ x: 0, y: 0 }); }}
+          >回到全貌</button>
+        </div>
+        <p className="mt-1 text-xs text-[var(--dim)]">
+          {detailLabel}・拖曳畫面平移、滾輪也可連續縮放。地表為程序生成方塊材質，非真實照片。
+        </p>
+        {planetStrip}
+      </div>
+    );
+  }
+
   return (
     <div>
       <div ref={wrapRef} className="relative overflow-hidden rounded border-[3px] border-black">
@@ -812,7 +987,7 @@ function UniverseMap(props: {
         <button type="button" className="block-btn bg-[var(--surface2)] px-3 py-1.5 text-sm" onClick={onSelectRocket}>
           🚀 選取火箭
         </button>
-        <span className="self-center text-xs text-[var(--dim)]">點地圖上的火箭或行星可選取查看</span>
+        <span className="self-center text-xs text-[var(--dim)]">點火箭選取查看；點星球直接在地圖內放大看地表</span>
       </div>
       <div className="mt-2 flex items-center gap-2">
         <button
@@ -867,6 +1042,7 @@ function UniverseMap(props: {
           </button>
         ))}
       </div>
+      {planetStrip}
     </div>
   );
 }
@@ -927,14 +1103,53 @@ export function App() {
   // never default to a Sun-centered view that hides where the rocket is.
   const [layerChoice, setLayerChoice] = useState<number | null>(null);
   const [selected, setSelected] = useState<string | null>(null); // "rocket" | dest id
-  const [showCabin, setShowCabin] = useState(true);
+  // Three screens: swipe left from main -> lounge (crew living quarters),
+  // swipe right -> cockpit (weapons). Tabs, edge buttons, edge swipes and
+  // arrow keys all switch; map dragging never triggers a screen change
+  // because swipes must start at the screen edge.
+  const [screen, setScreen] = useState<"lounge" | "main" | "cockpit">("main");
+  const [screenFrom, setScreenFrom] = useState(24);
+  const goScreen = (next: "lounge" | "main" | "cockpit") => {
+    const order = { lounge: 0, main: 1, cockpit: 2 } as const;
+    setScreenFrom(order[next] > order[screen] ? 24 : -24);
+    setScreen(next);
+  };
+  const goSwipe = (dir: "left" | "right") => {
+    // User's gesture mapping: push right -> cockpit, swipe left -> lounge;
+    // the reverse swipe returns to the main screen.
+    if (screen === "main") goScreen(dir === "right" ? "cockpit" : "lounge");
+    else if (screen === "cockpit" && dir === "left") goScreen("main");
+    else if (screen === "lounge" && dir === "right") goScreen("main");
+  };
+  const swipeRef = useRef<{ x: number; y: number; edge: boolean } | null>(null);
+  const swipeHandlers = {
+    onTouchStart: (e: React.TouchEvent) => {
+      const t = e.touches[0];
+      if (!t) return;
+      swipeRef.current = {
+        x: t.clientX, y: t.clientY,
+        edge: t.clientX <= 44 || t.clientX >= window.innerWidth - 44,
+      };
+    },
+    onTouchEnd: (e: React.TouchEvent) => {
+      const start = swipeRef.current;
+      swipeRef.current = null;
+      const t = e.changedTouches[0];
+      if (!start || !t || !start.edge) return;
+      const dx = t.clientX - start.x;
+      const dy = t.clientY - start.y;
+      if (Math.abs(dx) > 64 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+        goSwipe(dx > 0 ? "right" : "left");
+      }
+    },
+  };
   // 0 = no overlay; otherwise the wall-clock ms when the launch animation
   // started. Only set by a successful launch in this session, so reopening
   // an already-launched mission never replays it.
   const [launchAnim, setLaunchAnim] = useState(0);
   const [launchNow, setLaunchNow] = useState(0);
   const [confirmReset, setConfirmReset] = useState(false);
-  const [planetFocus, setPlanetFocus] = useState("saturn");
+  const [planetFocus, setPlanetFocus] = useState<string | null>(null);
 
   // Auto-finish the launch animation at its deadline. Three independent
   // paths, all comparing Date.now() against the start timestamp: a render
@@ -1011,6 +1226,36 @@ export function App() {
   // When a hazard event's response deadline passes, refetch so the server
   // auto-bypasses it and travel resumes — deadline is an absolute
   // timestamp, so this also fires correctly after iOS froze timers.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (["INPUT", "SELECT", "TEXTAREA"].includes(target.tagName)) return;
+      if (target.closest("[data-crosshair]")) return;
+      goSwipe(e.key === "ArrowRight" ? "right" : "left");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen]);
+
+  // Attack event: jump straight to the cockpit once per event so the
+  // player can aim before the 60-second deadline auto-bypasses it.
+  const alienEventId =
+    state?.pendingEvent &&
+    (state.pendingEvent.kind === "aliens" || state.pendingEvent.kind === "alienCreature")
+      ? state.pendingEvent.id
+      : null;
+  const promptedEventRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!alienEventId || spectator) return;
+    if (promptedEventRef.current === alienEventId) return;
+    promptedEventRef.current = alienEventId;
+    setScreen("cockpit");
+    setNotice("⚠ 攻擊事件！已切換到座艙：移動十字準星對準敵方移動中的弱點，點擊發射武器。");
+  }, [alienEventId, spectator]);
+
   const eventDeadline = state?.pendingEvent?.deadlineAt;
   useEffect(() => {
     if (!eventDeadline) return;
@@ -1103,15 +1348,7 @@ export function App() {
   const aliveCrewList = state.crew.filter((c) => c.alive !== false);
   const avgHealth = aliveCrewList.length ? aliveCrewList.reduce((a, c) => a + c.health, 0) / aliveCrewList.length : 0;
   const avgMorale = aliveCrewList.length ? aliveCrewList.reduce((a, c) => a + c.morale, 0) / aliveCrewList.length : 0;
-  const selectRocket = () => {
-    setSelected("rocket");
-    if (state.phase !== "prelaunch") {
-      setShowCabin(true);
-      requestAnimationFrame(() =>
-        document.getElementById("cabin-panel")?.scrollIntoView({ behavior: "smooth", block: "start" }),
-      );
-    }
-  };
+  const selectRocket = () => setSelected("rocket");
 
   // Launch progress from timestamps: even if the CSS animation or timers
   // are frozen by the WebView, position is recomputed from elapsed real
@@ -1126,14 +1363,87 @@ export function App() {
   const launchScale = 1 - launchEased * 0.45;
   const launchAltitudeKm = Math.round(launchEased * 400); // ~ISS orbit height
 
+  const alienAlert = !!alienEventId;
+  const screenNav = (
+    <nav aria-label="三個畫面切換" className="block-panel mt-3 px-2 py-2">
+      <div className="flex items-stretch gap-2" role="tablist" aria-label="畫面頁籤">
+        <button
+          type="button" role="tab" aria-selected={screen === "lounge"}
+          aria-label="切換到船艙休息室（向左滑）"
+          className={`block-btn min-h-12 flex-1 px-2 py-2 text-sm sm:text-base ${screen === "lounge" ? "bg-[var(--gold)] text-black" : "bg-[var(--surface2)]"}`}
+          onClick={() => goScreen("lounge")}
+        >
+          ← 🛋️ 休息室
+          <span className="block text-[11px] font-normal opacity-80">向左滑・船員生活／英雄／植物</span>
+        </button>
+        <button
+          type="button" role="tab" aria-selected={screen === "main"}
+          aria-label="切換到主畫面（宇宙地圖與任務控制）"
+          className={`block-btn min-h-12 flex-1 px-2 py-2 text-sm sm:text-base ${screen === "main" ? "bg-[var(--accent)] text-[var(--on-accent)]" : "bg-[var(--surface2)]"}`}
+          onClick={() => goScreen("main")}
+        >
+          🗺️ 主畫面
+          <span className="block text-[11px] font-normal opacity-80">宇宙地圖・任務控制</span>
+        </button>
+        <button
+          type="button" role="tab" aria-selected={screen === "cockpit"}
+          aria-label="切換到太空艙座艙（向右推，武器瞄準）"
+          className={`block-btn min-h-12 flex-1 px-2 py-2 text-sm sm:text-base ${screen === "cockpit" ? "bg-[var(--red)] text-white" : "bg-[var(--surface2)]"}`}
+          onClick={() => goScreen("cockpit")}
+        >
+          🎛️ 座艙 →
+          <span className="block text-[11px] font-normal opacity-80">
+            向右推・武器瞄準{alienAlert ? "・⚠ 攻擊中！" : ""}
+          </span>
+        </button>
+      </div>
+      <div className="mt-1.5 flex items-center justify-center gap-2" aria-hidden>
+        {(["lounge", "main", "cockpit"] as const).map((id) => (
+          <span
+            key={id}
+            className={`h-2.5 w-2.5 rounded-full border border-black ${screen === id ? "bg-[var(--gold)]" : "bg-[var(--border)]"}`}
+          />
+        ))}
+        <span className="ml-2 text-[11px] text-[var(--dim)]">
+          從畫面邊緣左右滑、點頁籤或按方向鍵切換（地圖拖曳不會誤觸）
+        </span>
+      </div>
+    </nav>
+  );
+  const edgeButtons = (
+    <>
+      {screen !== "lounge" && (
+        <button
+          type="button"
+          aria-label={screen === "main" ? "向左滑到休息室" : "回主畫面"}
+          className="block-btn fixed left-1 top-1/2 z-40 hidden -translate-y-1/2 bg-[var(--surface2)]/90 px-2 py-4 text-lg sm:block"
+          onClick={() => goSwipe("left")}
+        >
+          ‹
+        </button>
+      )}
+      {screen !== "cockpit" && (
+        <button
+          type="button"
+          aria-label={screen === "main" ? "向右推到座艙" : "回主畫面"}
+          className="block-btn fixed right-1 top-1/2 z-40 hidden -translate-y-1/2 bg-[var(--surface2)]/90 px-2 py-4 text-lg sm:block"
+          onClick={() => goSwipe("right")}
+        >
+          ›
+        </button>
+      )}
+    </>
+  );
+
   // Read-only progress view for friends (e.g. shared through a Pinggy
   // link): same server state, auto-refreshing, but no controls whatsoever.
   if (spectator) {
     const heroName = (id: string) => catalog.heroes.find((h) => h.id === id)?.name ?? id;
     const planted = state.greenhouse.plots.filter(Boolean).length;
     return (
-      <div className="min-h-screen bg-[var(--bg)] pb-safe text-[var(--text)]">
+      <div className="min-h-screen bg-[var(--bg)] pb-safe text-[var(--text)]" {...swipeHandlers}>
         <SafeAreaTopScrim backgroundColor="var(--bg)" />
+        {edgeButtons}
         <main className="mx-auto max-w-3xl px-3 pb-10 pt-3 sm:px-4">
           <div className="block-panel flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2">
             <span className="pixel-font rounded bg-[var(--gold)] px-2 py-1 text-sm font-bold text-black">
@@ -1164,6 +1474,34 @@ export function App() {
               {friendlyError(query.error)}
             </div>
           )}
+          {screenNav}
+          {screen === "lounge" && (
+            <div key="lounge" className="screen-enter" style={{ "--screen-from": `${screenFrom}px` } as React.CSSProperties}>
+              <LoungeScene
+                state={state} catalog={catalog} nowMs={nowMs}
+                fetchedAt={query.dataUpdatedAt} crewOs={data?.crewOs ?? []} readOnly
+              />
+              {state.phase !== "prelaunch" && (
+                <GreenhousePanel
+                  state={state} catalog={catalog} nowMs={nowMs}
+                  fetchedAt={query.dataUpdatedAt} readOnly
+                />
+              )}
+              <section aria-label="船員 OS 近期對話" className="block-panel mt-3 p-3">
+                <CrewOsPanel entries={data?.crewOs ?? []} />
+              </section>
+            </div>
+          )}
+          {screen === "cockpit" && (
+            <div key="cockpit" className="screen-enter" style={{ "--screen-from": `${screenFrom}px` } as React.CSSProperties}>
+              <CockpitScreen
+                state={state} catalog={catalog} nowMs={nowMs} readOnly
+                onNotice={setNotice} onGoMain={() => goScreen("main")}
+              />
+            </div>
+          )}
+          {screen === "main" && (
+          <div key="main" className="screen-enter" style={{ "--screen-from": `${screenFrom}px` } as React.CSSProperties}>
           <h1 className="pixel-font mt-4 text-xl font-bold sm:text-2xl">🚀 {phaseLabel}</h1>
           {state.launchedAt && (
             <p className="mt-1 text-sm text-[var(--dim)]">
@@ -1243,8 +1581,10 @@ export function App() {
             <CrewOsPanel entries={data?.crewOs ?? []} />
           </section>
           {data && <MissionLog commits={data.commits} />}
+          </div>
+          )}
           <p className="mt-3 text-xs text-[var(--dim)]">
-            這是唯讀觀看畫面，只顯示目前進度，不會改變任務。進度存在伺服器端同一條任務線，重新整理也會接續最新狀態。
+            這是唯讀觀看畫面：可左右滑看主畫面、休息室與座艙，但不能開火、種植或操控任務。進度存在伺服器端同一條任務線，重新整理也會接續最新狀態。
           </p>
         </main>
       </div>
@@ -1252,8 +1592,9 @@ export function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[var(--bg)] pb-safe text-[var(--text)]">
+    <div className="min-h-screen bg-[var(--bg)] pb-safe text-[var(--text)]" {...swipeHandlers}>
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
+      {edgeButtons}
       {showLaunch && (
         <div className="fixed inset-0 z-50 flex flex-col items-center overflow-hidden bg-[#05081a]" role="status" aria-label="火箭發射動畫">
           <p className="pixel-font mt-10 px-4 text-center text-2xl font-bold text-[var(--gold)]">台北發射場・升空！</p>
@@ -1360,8 +1701,12 @@ export function App() {
         </div>
         {state.lastSummary && <p className="mt-1 text-sm text-[var(--dim)]">{state.lastSummary}</p>}
 
-        {/* map */}
-        <section aria-label="宇宙地圖" className="block-panel mt-3 p-2 sm:p-3">
+        {screenNav}
+
+        {screen === "main" && (
+        <div key="main" className="screen-enter" style={{ "--screen-from": `${screenFrom}px` } as React.CSSProperties}>
+        {/* map: universe layers + proportional planets + in-map zoom */}
+        <section id="universe-map" aria-label="宇宙地圖與星球放大" className="block-panel mt-3 scroll-mt-3 p-2 sm:p-3">
           <UniverseMap
             state={state}
             catalog={catalog}
@@ -1372,6 +1717,8 @@ export function App() {
             onSelectRocket={selectRocket}
             onSelectDest={(id) => setSelected(id)}
             onClearSelection={() => setSelected(null)}
+            planetFocus={planetFocus}
+            setPlanetFocus={setPlanetFocus}
           />
           {selected === "rocket" && (
             <div className="mt-3 rounded border-[3px] border-[var(--gold)] bg-[var(--surface2)] p-3" role="status" aria-label="火箭狀態面板">
@@ -1404,20 +1751,22 @@ export function App() {
                 </div>
                 <div><dt className="text-xs text-[var(--dim)]">船體／船員</dt><dd className="font-bold">{Math.round(state.hull)}%・{state.crew.length} 人</dd></div>
               </dl>
-              {state.phase !== "prelaunch" && (
+              <div className="mt-2 flex flex-wrap gap-2">
                 <button
                   type="button"
-                  className="block-btn mt-2 bg-[var(--accent)] px-3 py-1.5 text-sm text-[var(--on-accent)]"
-                  onClick={() => {
-                    setShowCabin(true);
-                    requestAnimationFrame(() =>
-                      document.getElementById("cabin-panel")?.scrollIntoView({ behavior: "smooth", block: "start" }),
-                    );
-                  }}
+                  className="block-btn bg-[var(--gold)] px-3 py-1.5 text-sm text-black"
+                  onClick={() => goScreen("lounge")}
                 >
-                  查看船艙（船員生活與物資）
+                  ← 進休息室（船員生活・英雄・植物）
                 </button>
-              )}
+                <button
+                  type="button"
+                  className="block-btn bg-[var(--red)] px-3 py-1.5 text-sm text-white"
+                  onClick={() => goScreen("cockpit")}
+                >
+                  進座艙（武器瞄準）→
+                </button>
+              </div>
             </div>
           )}
           {selectedDest && (
@@ -1448,20 +1797,21 @@ export function App() {
                 >
                   航向{selectedDest.name}
                 </button>
-                <button
-                  type="button"
-                  aria-label={`放大查看${selectedDest.name}細節`}
-                  className="block-btn bg-[var(--gold)] px-3 py-1.5 text-sm text-black"
-                  onClick={() => {
-                    const map: Record<string, string> = { earth: "earth", moon: "moon", mars: "mars", jupiter: "jupiter", saturn: "saturn" };
-                    setPlanetFocus(map[selectedDest.id] ?? "saturn");
-                    requestAnimationFrame(() =>
-                      document.getElementById("planet-explorer")?.scrollIntoView({ behavior: "smooth", block: "start" }),
-                    );
-                  }}
-                >
-                  🔍 放大看星球細節
-                </button>
+                {["earth", "moon", "mars", "jupiter", "saturn"].includes(selectedDest.id) && (
+                  <button
+                    type="button"
+                    aria-label={`在地圖內放大查看${selectedDest.name}細節`}
+                    className="block-btn bg-[var(--gold)] px-3 py-1.5 text-sm text-black"
+                    onClick={() => {
+                      setPlanetFocus(selectedDest.id);
+                      requestAnimationFrame(() =>
+                        document.getElementById("universe-map")?.scrollIntoView({ behavior: "smooth", block: "start" }),
+                      );
+                    }}
+                  >
+                    🔍 在地圖內放大星球
+                  </button>
+                )}
                 <span className="text-xs text-[var(--dim)]">
                   {state.currentId === selectedDest.id && state.phase === "arrived"
                     ? "火箭目前就在這裡。"
@@ -1496,18 +1846,17 @@ export function App() {
           <div className="mt-2 flex flex-wrap gap-2">
             <button
               type="button"
-              aria-expanded={showCabin}
               className="block-btn bg-[var(--gold)] px-3 py-1.5 text-sm text-black"
-              onClick={() => {
-                const next = !showCabin;
-                setShowCabin(next);
-                if (next)
-                  requestAnimationFrame(() =>
-                    document.getElementById("cabin-panel")?.scrollIntoView({ behavior: "smooth", block: "start" }),
-                  );
-              }}
+              onClick={() => goScreen("lounge")}
             >
-              {showCabin ? "收起船艙" : "查看船艙（船員與物資）"}
+              ← 休息室（船員・物資・植物）
+            </button>
+            <button
+              type="button"
+              className="block-btn bg-[var(--red)] px-3 py-1.5 text-sm text-white"
+              onClick={() => goScreen("cockpit")}
+            >
+              座艙武器 →
             </button>
             <span className="self-center text-xs text-[var(--dim)]">船體完整度 {Math.round(state.hull)}%</span>
             <span className="h-4 w-32 self-center overflow-hidden rounded border-2 border-black bg-[var(--bg)]">
@@ -1515,8 +1864,6 @@ export function App() {
             </span>
           </div>
         </section>
-
-        <PlanetExplorer key={planetFocus} catalog={catalog} initialId={planetFocus} />
 
         {/* pending event */}
         {state.pendingEvent && (
@@ -1532,7 +1879,19 @@ export function App() {
             </p>
             <p className="mt-1 text-xs text-[var(--dim)]">事件處理前航行暫停，物資仍在消耗。</p>
             {(state.pendingEvent.kind === "aliens" || state.pendingEvent.kind === "alienCreature") && (
-              <LaserAim state={state} onNotice={setNotice} />
+              <div className="mt-3 rounded border-2 border-[var(--red)] bg-[var(--surface2)] p-3">
+                <p className="text-sm">
+                  🎯 攻擊事件：到<strong>座艙</strong>用十字準星瞄準敵方移動中的弱點發射武器
+                  （雷射耗電力連發、飛彈高傷但數量有限，依研發與剩餘彈藥選擇）。
+                </p>
+                <button
+                  type="button"
+                  className="block-btn mt-2 min-h-12 bg-[var(--red)] px-6 py-2.5 text-base text-white"
+                  onClick={() => goScreen("cockpit")}
+                >
+                  🎛️ 前往座艙瞄準發射 →
+                </button>
+              </div>
             )}
             <div className="mt-3 flex flex-wrap gap-2">
               <button type="button" disabled={false} className="block-btn bg-[var(--surface2)] px-4 py-2" onClick={() => run(async () => await api.resolveEvent({ choice: "detour" }))}>
@@ -1569,16 +1928,32 @@ export function App() {
           </section>
         )}
 
-        {/* cabin: crew status + all supplies, right under the map so it is
-            never buried below other panels; numbers come from the single
-            server mission state and refresh as time advances. */}
-        {showCabin && state.phase !== "prelaunch" && (
+        </div>
+        )}
+
+        {screen === "lounge" && (
+        <div key="lounge" className="screen-enter" style={{ "--screen-from": `${screenFrom}px` } as React.CSSProperties}>
+        <LoungeScene
+          state={state} catalog={catalog} nowMs={nowMs}
+          fetchedAt={query.dataUpdatedAt} crewOs={data?.crewOs ?? []} readOnly={false}
+        />
+        {state.phase === "prelaunch" && (
+          <section aria-label="休息室尚未啟用" className="block-panel mt-3 p-3 text-sm text-[var(--dim)]">
+            尚未發射：休息室已布置好，船員上船後會在這裡煮飯、運動、交流，溫室牆也會開始種植物。
+            請回主畫面完成出發準備。
+            <button type="button" className="block-btn ml-3 bg-[var(--accent)] px-3 py-1.5 text-sm text-[var(--on-accent)]" onClick={() => goScreen("main")}>
+              回主畫面準備發射
+            </button>
+          </section>
+        )}
+        {/* cabin status + supplies, inside the lounge screen */}
+        {state.phase !== "prelaunch" && (
           <section id="cabin-panel" aria-label="船艙：船員狀態與物資" className="block-panel mt-3 scroll-mt-3 p-3">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="pixel-font text-lg font-bold">🛸 船艙：船員狀態與物資</h2>
               <span className="text-xs text-[var(--dim)]">隨任務時間即時更新</span>
-              <button type="button" className="block-btn ml-auto bg-[var(--surface2)] px-2.5 py-1 text-xs" onClick={() => setShowCabin(false)}>
-                收起船艙
+              <button type="button" className="block-btn ml-auto bg-[var(--surface2)] px-2.5 py-1 text-xs" onClick={() => goScreen("main")}>
+                回主畫面
               </button>
             </div>
             <div className="mt-2 grid grid-cols-2 gap-2 text-center sm:grid-cols-4">
@@ -1750,11 +2125,24 @@ export function App() {
         )}
 
         {state.phase !== "prelaunch" && (
-          <SurvivalPanel state={state} catalog={catalog} nowMs={nowMs} />
+          <GreenhousePanel state={state} catalog={catalog} nowMs={nowMs} fetchedAt={query.dataUpdatedAt} />
+        )}
+        </div>
         )}
 
+        {screen === "cockpit" && (
+        <div key="cockpit" className="screen-enter" style={{ "--screen-from": `${screenFrom}px` } as React.CSSProperties}>
+          <CockpitScreen
+            state={state} catalog={catalog} nowMs={nowMs} readOnly={false}
+            onNotice={setNotice} onGoMain={() => goScreen("main")}
+          />
+        </div>
+        )}
+
+        {screen === "main" && (
+        <div key="main2" className="screen-enter" style={{ "--screen-from": `${screenFrom}px` } as React.CSSProperties}>
         {state.phase !== "prelaunch" && (
-          <GreenhousePanel state={state} catalog={catalog} nowMs={nowMs} fetchedAt={query.dataUpdatedAt} />
+          <SurvivalPanel state={state} catalog={catalog} nowMs={nowMs} />
         )}
 
         {state.phase === "prelaunch" ? (
@@ -2101,8 +2489,11 @@ export function App() {
           </section>
         )}
 
+        </div>
+        )}
+
         <p className="mt-4 text-center text-xs text-[var(--dim)]">
-          單一任務線存在伺服器端：重開、換裝置都是同一進度，離線期間依真實時間與倍率繼續推進。目前全開放控制，開啟即可操控；遇到小行星等事件逾時未回應會自動繞過。探險數迴可付物資看答案，小行星遭遇還可能邀請復仇者英雄當臨時船員。物資危機可按 SOS 求救，地球救援船（速度依世界經濟）與基地物資艙競速抵達，換新飛船並帶來新船員或寵物；地球新聞每日傳送到火箭，外星事件可用雷射瞄準弱點。
+          單一任務線存在伺服器端：重開、換裝置都是同一進度，離線期間依真實時間與倍率繼續推進。目前全開放控制，開啟即可操控；向左滑進休息室看船員生活、英雄與植物，向右推進座艙用十字準星瞄準武器。遇到小行星等事件逾時未回應會自動繞過；探險數迴可付物資看答案；物資危機可按 SOS 求救，地球救援船（速度依世界經濟）與基地物資艙競速抵達。
         </p>
       </main>
     </div>

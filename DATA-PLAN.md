@@ -21,3 +21,11 @@ state, shown in the survival panel and spectator view, and written to the
 mission log; crew dialogue about the news arrives via `appendCrewOs`
 (Ollama) as above. Planet surfaces are procedurally drawn blocky textures
 (no copyrighted assets or photos); diameters are real values.
+
+Cockpit weapons and the lounge scene use only existing mission state
+(tech, resources.missiles/power, greenhouse plots, temporary crew, crew
+OS): no new external source. fireLaser validates research/ammo/cooldown
+server-side and returns weapon/tier/damage/enemyHp/shotsLeft/cooldownMs
+plus remaining missiles/power; practice aiming is client-only and
+consumes nothing. Planet surfaces remain procedural (merged into the
+main map); diameters are real values.
