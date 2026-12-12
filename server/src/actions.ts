@@ -16,12 +16,12 @@ import { desc, eq } from "drizzle-orm";
 import * as schema from "./schema";
 import { generateSlitherlink, validateSlitherlink } from "./slitherlink";
 import {
-  EXPLORATION_REWARDS,
-  EXPLORATION_SIZES,
-  EXPLORATION_WINDOW_MS,
-  explorationReward,
-  explorationStatus,
-  type ExplorationTask,
+EXPLORATION_REWARDS,
+EXPLORATION_SIZES,
+EXPLORATION_WINDOW_MS,
+explorationReward,
+explorationStatus,
+type ExplorationTask,
 } from "./exploration";
 
 // ---------------------------------------------------------------- catalog

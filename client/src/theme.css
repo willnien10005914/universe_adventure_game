@@ -131,3 +131,40 @@ body {
     min-height: 2.25rem;
   }
 }
+
+/* Lounge cross-section life: walking legs/arms, body bob, sleep Zzz,
+   treadmill belt. All transform/opacity only, cheap on phones. */
+@keyframes leg-swing {
+  from { transform: rotate(24deg); }
+  to { transform: rotate(-24deg); }
+}
+@keyframes arm-swing {
+  from { transform: rotate(-18deg); }
+  to { transform: rotate(18deg); }
+}
+@keyframes zzz-rise {
+  0%, 100% { opacity: 0.45; transform: translateY(0); }
+  50% { opacity: 1; transform: translateY(-5px); }
+}
+@keyframes belt-slide {
+  to { stroke-dashoffset: -17; }
+}
+.actor-leg {
+  transform-box: fill-box;
+  transform-origin: 50% 0;
+  animation: leg-swing 0.34s ease-in-out infinite alternate;
+}
+.actor-leg-alt { animation-delay: -0.17s; }
+.actor-arm {
+  transform-box: fill-box;
+  transform-origin: 50% 0;
+  animation: arm-swing 0.34s ease-in-out infinite alternate;
+}
+.actor-arm-alt { animation-delay: -0.17s; }
+.actor-bob { animation: bob 0.34s ease-in-out infinite; }
+.zzz-float { animation: zzz-rise 1.8s ease-in-out infinite; display: inline-block; }
+.treadmill-belt { animation: belt-slide 0.35s linear infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .actor-leg, .actor-arm, .actor-bob, .zzz-float, .treadmill-belt { animation: none; }
+}

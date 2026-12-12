@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { api, type ApiResponse } from "./api";
-import { ExplorationPanel, GreenhousePanel, HeroIcon, heroFactors } from "./gamePanels";
+import { ExplorationPanel, HeroIcon, heroFactors } from "./gamePanels";
 import { SurvivalPanel, drawPlanet } from "./survivalPanels";
 import { CockpitScreen } from "./cockpit";
 import { LoungeScene } from "./lounge";
@@ -1481,12 +1481,6 @@ export function App() {
                 state={state} catalog={catalog} nowMs={nowMs}
                 fetchedAt={query.dataUpdatedAt} crewOs={data?.crewOs ?? []} readOnly
               />
-              {state.phase !== "prelaunch" && (
-                <GreenhousePanel
-                  state={state} catalog={catalog} nowMs={nowMs}
-                  fetchedAt={query.dataUpdatedAt} readOnly
-                />
-              )}
               <section aria-label="船員 OS 近期對話" className="block-panel mt-3 p-3">
                 <CrewOsPanel entries={data?.crewOs ?? []} />
               </section>
@@ -2124,9 +2118,6 @@ export function App() {
           </section>
         )}
 
-        {state.phase !== "prelaunch" && (
-          <GreenhousePanel state={state} catalog={catalog} nowMs={nowMs} fetchedAt={query.dataUpdatedAt} />
-        )}
         </div>
         )}
 

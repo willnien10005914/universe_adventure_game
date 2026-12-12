@@ -29,3 +29,9 @@ server-side and returns weapon/tier/damage/enemyHp/shotsLeft/cooldownMs
 plus remaining missiles/power; practice aiming is client-only and
 consumes nothing. Planet surfaces remain procedural (merged into the
 main map); diameters are real values.
+
+The lounge is a ship-interior cross-section scene (client/src/lounge.tsx):
+crew/heroes/pets walk between activity stations purely client-side from
+existing state (health/morale/role/crew time shape where they go); plot
+planting/harvesting in the scene reuses plantCrop/harvestCrop/clearPlot/
+exchangeSeeds. No new external source, no state-shape change.
