@@ -1,0 +1,9 @@
+node_modules/
+.space-build/
+.space-build-cvm/
+audits/
+app.db
+app.db-*
+*.db
+.env
+.env.*

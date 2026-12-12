@@ -1,0 +1,23 @@
+# Data Plan
+
+No external web data sources: the artifact is populated by user input and its own actions.
+
+Crew OS dialogue is generated outside the artifact on the owner's virtual PC
+(Ollama at 127.0.0.1:11434, models such as qwen2.5:0.5b and llama3.2:1b,
+driven by the main agent / cron from the mission record) and written back
+through the `appendCrewOs` action (`batchId` for idempotent dedupe plus
+`entries[]` of crewName/role/model/text/tag/createdAt). The artifact itself
+never connects to localhost:11434. Funny/argument/important entries are also
+recorded in the mission log as highlights; normal entries stay in the crew
+OS panel only.
+
+World economy + Earth news are injected from outside the artifact (main
+agent / cron reads stock markets and world top news, summarises 1-2
+important stories) through the `setWorldEconomy` action
+({date, index, summary, news:[{title, summary, source, url}]}; index 100 =
+neutral, higher = faster Earth rescue ship, enroute rescue ETAs rescale).
+The artifact itself never fetches stock or news APIs. News is stored in
+state, shown in the survival panel and spectator view, and written to the
+mission log; crew dialogue about the news arrives via `appendCrewOs`
+(Ollama) as above. Planet surfaces are procedurally drawn blocky textures
+(no copyrighted assets or photos); diameters are real values.

@@ -1,0 +1,2110 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
+import { api, type ApiResponse } from "./api";
+import { ExplorationPanel, GreenhousePanel, HeroIcon, heroFactors } from "./gamePanels";
+import { LaserAim, PlanetExplorer, SurvivalPanel } from "./survivalPanels";
+import { friendlyError } from "./errorText";
+
+type Data = ApiResponse<typeof api, "getState">;
+type State = Data["state"];
+type Catalog = Data["catalog"];
+
+const RESOURCE_LABELS: Record<string, string> = {
+  food: "食物", water: "飲用水", oxygen: "氧氣", fuel: "燃料", power: "電力",
+  medicine: "醫療", parts: "零件", seeds: "種子", drill: "採礦鑽頭",
+  armorplate: "裝甲板", laserparts: "雷射組件", missiles: "飛彈",
+  comms: "通訊陣列", books: "娛樂書籍",
+};
+const ELEMENT_LABELS: Record<string, string> = {
+  he3: "氦-3", rareMetal: "稀有金屬", iron: "鐵礦", hydrogen: "氫燃料",
+  ice: "水冰", antimatter: "反物質", exotic: "奇異物質",
+};
+// Cabin display metadata: unit, a reference stock level for the bar, and
+// daily consumption (mirrors the server's advance() rates) so the panel can
+// show remaining ratio and estimated days left, not just a raw number.
+const RESOURCE_META: Record<string, { unit: string; ref: number; perDay?: (crew: number, tech: string[]) => number }> = {
+  food: { unit: "公斤", ref: 240, perDay: (n, tech) => n * (tech.includes("greenhouse") ? 0.45 : 0.9) },
+  water: { unit: "公升", ref: 400, perDay: (n, tech) => n * 2.2 * (tech.includes("recycler") ? 0.5 : 1) },
+  oxygen: { unit: "公斤", ref: 200, perDay: (n, tech) => n * 0.84 * (tech.includes("recycler") ? 0.5 : 1) },
+  fuel: { unit: "單位", ref: 600, perDay: () => 0.6 },
+  power: { unit: "單位", ref: 180 },
+  medicine: { unit: "單位", ref: 20 },
+  parts: { unit: "單位", ref: 60 },
+  seeds: { unit: "包", ref: 10 },
+  drill: { unit: "組", ref: 6 },
+  armorplate: { unit: "片", ref: 12 },
+  laserparts: { unit: "組", ref: 8 },
+  missiles: { unit: "枚", ref: 12 },
+  comms: { unit: "組", ref: 6 },
+  books: { unit: "箱", ref: 10 },
+};
+const ACTIVITIES = ["在溫室澆水", "檢修引擎", "做體能訓練", "寫任務日誌", "觀測星圖", "準備餐點", "在睡眠艙休息", "校準通訊陣列", "練習太空漫步", "下棋放鬆"];
+
+function fmtKm(km: number): string {
+  if (km >= 9.46e12) return `${(km / 9.46e12).toLocaleString(undefined, { maximumFractionDigits: 2 })} 光年`;
+  if (km >= 1e8) return `${(km / 1e8).toFixed(2)} 億 km`;
+  if (km >= 1e4) return `${(km / 1e4).toFixed(1)} 萬 km`;
+  return `${Math.round(km).toLocaleString()} km`;
+}
+function fmtDuration(sec: number): string {
+  if (sec < 3600) return `${Math.max(1, Math.round(sec / 60))} 分鐘`;
+  if (sec < 86400 * 2) return `${(sec / 3600).toFixed(1)} 小時`;
+  if (sec < 86400 * 730) return `${(sec / 86400).toFixed(1)} 天`;
+  return `${(sec / 86400 / 365.25).toFixed(2)} 年`;
+}
+function fmtClock(date: Date, tz: string): string {
+  return new Intl.DateTimeFormat("zh-TW", {
+    timeZone: tz, month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+  }).format(date);
+}
+function fmtDateTime(ms: number): string {
+  return new Intl.DateTimeFormat("zh-TW", {
+    timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hour12: false,
+  }).format(new Date(ms));
+}
+
+// ---------------------------------------------------------- crew OS panel
+// Dialogue generated outside the artifact by different Ollama models on the
+// owner's VM (each model voices a crew member, riffing on the mission log)
+// and appended via the appendCrewOs action. Newest first; funny / argument /
+// important entries also land in the mission log as 船員 OS 精選 for review.
+
+type CrewOsEntry = Data["crewOs"][number];
+const CREW_OS_TAGS: Record<CrewOsEntry["tag"], { label: string; className: string }> = {
+  normal: { label: "一般", className: "border-[var(--border)] text-[var(--dim)]" },
+  funny: { label: "😂 好笑", className: "border-[var(--gold)] text-[var(--gold)]" },
+  argument: { label: "🔥 吵架", className: "border-[var(--red)] text-[var(--red)]" },
+  important: { label: "⭐ 重要", className: "border-[var(--orange)] text-[var(--orange)]" },
+};
+
+function CrewOsPanel({ entries }: { entries: CrewOsEntry[] }) {
+  return (
+    <div className="mt-3">
+      <h3 className="pixel-font font-bold">
+        💬 船員 OS（近期對話{entries.length > 0 ? `・最近 ${entries.length} 筆` : ""}）
+      </h3>
+      <p className="mt-0.5 text-xs text-[var(--dim)]">
+        不同 AI 模型扮演船員，依任務紀錄自動對話；標記好笑／吵架／重要的會同步進下方任務紀錄「船員 OS 精選」供 review。
+      </p>
+      {entries.length === 0 ? (
+        <p className="mt-2 rounded border-2 border-dashed border-[var(--border)] px-3 py-3 text-sm text-[var(--dim)]">
+          船員 OS 還沒開始對話。AI 模型依任務紀錄產生對話後，會自動出現在這裡。
+        </p>
+      ) : (
+        <ul
+          className="mt-2 max-h-[360px] space-y-2 overflow-y-auto pr-1"
+          aria-label="船員 OS 近期對話（可捲動）"
+          tabIndex={0}
+        >
+          {entries.map((e) => {
+            const tag = CREW_OS_TAGS[e.tag];
+            return (
+              <li key={e.id} className="rounded border-2 border-[var(--border)] bg-[var(--surface2)] px-3 py-2">
+                <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+                  <span className="font-bold">🧑‍🚀 {e.crewName}</span>
+                  <span className="text-[var(--gold)]">{e.role}</span>
+                  <span className="pixel-font rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 text-[11px] text-[var(--dim)]">
+                    {e.model}
+                  </span>
+                  {e.tag !== "normal" && (
+                    <span className={`rounded border-2 px-1.5 py-0.5 text-[11px] font-bold ${tag.className}`}>
+                      {tag.label}
+                    </span>
+                  )}
+                  <span className="pixel-font ml-auto text-[11px] text-[var(--dim)]">{fmtDateTime(e.createdAt)}</span>
+                </p>
+                <p className="mt-1 text-sm leading-relaxed">{e.text}</p>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+// ----------------------------------------------------------- mission log
+// Fixed-height scroll area with week/month folding so a long mission stays
+// reviewable: newest group open by default, older groups collapsed.
+
+type Commit = Data["commits"][number];
+
+function taipeiYmd(ms: number): { y: number; m: number; d: number } {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(new Date(ms));
+  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
+  return { y: get("year"), m: get("month"), d: get("day") };
+}
+const fmtYmd = (y: number, m: number, d: number) => `${y}/${String(m).padStart(2, "0")}/${String(d).padStart(2, "0")}`;
+
+function groupCommits(commits: Commit[], mode: "week" | "month"): { key: string; label: string; items: Commit[] }[] {
+  const sorted = [...commits].sort((a, b) => b.createdAt - a.createdAt);
+  const groups = new Map<string, { key: string; label: string; items: Commit[] }>();
+  for (const c of sorted) {
+    const { y, m, d } = taipeiYmd(c.createdAt);
+    let key: string;
+    let label: string;
+    if (mode === "month") {
+      key = `${y}-${String(m).padStart(2, "0")}`;
+      label = `${y} 年 ${m} 月`;
+    } else {
+      // Monday-start week in Taipei dates.
+      const date = new Date(Date.UTC(y, m - 1, d));
+      const monday = new Date(date.getTime() - ((date.getUTCDay() + 6) % 7) * 86_400_000);
+      const sunday = new Date(monday.getTime() + 6 * 86_400_000);
+      key = monday.toISOString().slice(0, 10);
+      label = `${fmtYmd(monday.getUTCFullYear(), monday.getUTCMonth() + 1, monday.getUTCDate())} – ${fmtYmd(sunday.getUTCFullYear(), sunday.getUTCMonth() + 1, sunday.getUTCDate())} 週`;
+    }
+    const group = groups.get(key) ?? { key, label, items: [] };
+    group.items.push(c);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
+function MissionLog({ commits }: { commits: Commit[] }) {
+  const [mode, setMode] = useState<"week" | "month">("week");
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
+  const groups = useMemo(() => groupCommits(commits, mode), [commits, mode]);
+  return (
+    <section aria-label="任務紀錄" className="block-panel mt-3 p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="pixel-font text-lg font-bold">
+          📜 任務紀錄 <span className="text-sm font-normal text-[var(--dim)]">git log・main 單一線程（只有一條任務線，不分叉）</span>
+        </h2>
+        <div className="ml-auto flex gap-2" role="group" aria-label="任務紀錄摺疊方式">
+          <button
+            type="button"
+            aria-pressed={mode === "week"}
+            className={`block-btn px-3 py-1.5 text-sm ${mode === "week" ? "bg-[var(--accent)] text-[var(--on-accent)]" : "bg-[var(--surface2)]"}`}
+            onClick={() => setMode("week")}
+          >
+            依週摺疊
+          </button>
+          <button
+            type="button"
+            aria-pressed={mode === "month"}
+            className={`block-btn px-3 py-1.5 text-sm ${mode === "month" ? "bg-[var(--accent)] text-[var(--on-accent)]" : "bg-[var(--surface2)]"}`}
+            onClick={() => setMode("month")}
+          >
+            依月摺疊
+          </button>
+        </div>
+      </div>
+      {commits.length === 0 ? (
+        <p className="mt-1 text-sm text-[var(--dim)]">尚無紀錄。發射後，每個重要決定都會在這裡留下一筆 commit。</p>
+      ) : (
+        <div
+          className="mt-2 max-h-[440px] overflow-y-auto pr-1"
+          aria-label="任務紀錄捲動區（可往下捲）"
+          tabIndex={0}
+        >
+          {groups.map((group, gi) => {
+            const open = openGroups[`${mode}:${group.key}`] ?? gi === 0;
+            return (
+              <div key={group.key} className="mb-2">
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  aria-label={`${open ? "摺疊" : "展開"} ${group.label} 的任務紀錄（${group.items.length} 筆）`}
+                  className="block-btn flex w-full items-center gap-2 bg-[var(--surface2)] px-3 py-1.5 text-left text-sm"
+                  onClick={() =>
+                    setOpenGroups((prev) => ({ ...prev, [`${mode}:${group.key}`]: !open }))
+                  }
+                >
+                  <span aria-hidden>{open ? "▾" : "▸"}</span>
+                  <span className="pixel-font font-bold">{group.label}</span>
+                  <span className="text-[var(--dim)]">{group.items.length} 筆</span>
+                </button>
+                {open && (
+                  <ol className="pixel-font mt-1 space-y-1 pl-2 text-sm">
+                    {group.items.map((c) => (
+                      <li key={c.hash + c.createdAt} className="flex flex-wrap gap-x-2">
+                        <span className="text-[var(--gold)]">{c.hash}</span>
+                        <span className="text-[var(--dim)]">{fmtDateTime(c.createdAt)}</span>
+                        <span className="min-w-0 flex-1">{c.message}</span>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
+// ------------------------------------------------------------- map layers
+
+type Body = { name: string; color: string; size: number; frac: number; angle: number; diameterKm?: number; ring?: "strong" | "faint" };
+type Layer = { name: string; scale: string; maxKm: number; center: string; centerColor: string; bodies: Body[] };
+const LAYERS: Layer[] = [
+  {
+    name: "地球與月球", scale: "約 40 萬 km", maxKm: 6e5, center: "地球・台北", centerColor: "#4da3ff",
+    bodies: [
+      { name: "月球", color: "#cfd6e4", size: 9, frac: 0.72, angle: -0.7, diameterKm: 3474 },
+      { name: "太空站", color: "#ffd28f", size: 4, frac: 0.3, angle: 2.4 },
+    ],
+  },
+  {
+    name: "內太陽系", scale: "約 4 億 km", maxKm: 5e8, center: "太陽", centerColor: "#ffd23c",
+    bodies: [
+      { name: "水星", color: "#b8a89a", size: 5, frac: 0.34, angle: 0.6, diameterKm: 4879 },
+      { name: "金星", color: "#e8c88a", size: 7, frac: 0.46, angle: 2.2, diameterKm: 12104 },
+      { name: "地球", color: "#4da3ff", size: 7, frac: 0.56, angle: -0.7, diameterKm: 12742 },
+      { name: "火星", color: "#ff7a4d", size: 6, frac: 0.68, angle: -1.6, diameterKm: 6779 },
+      { name: "黃帶區", color: "#f2c94c", size: 5, frac: 0.84, angle: -0.2 },
+    ],
+  },
+  {
+    name: "外太陽系", scale: "約 60 億 km", maxKm: 8e9, center: "太陽", centerColor: "#ffd23c",
+    bodies: [
+      { name: "地球", color: "#4da3ff", size: 5, frac: 0.42, angle: -0.7, diameterKm: 12742 },
+      { name: "黃帶區", color: "#f2c94c", size: 5, frac: 0.55, angle: -0.2 },
+      { name: "木星", color: "#e0a878", size: 12, frac: 0.66, angle: 1.1, diameterKm: 139820, ring: "faint" },
+      { name: "土星", color: "#e8d29a", size: 10, frac: 0.76, angle: 2.6, diameterKm: 116460, ring: "strong" },
+      { name: "天王星", color: "#8fd8e8", size: 8, frac: 0.86, angle: -2.4, diameterKm: 50724, ring: "faint" },
+      { name: "海王星", color: "#5a7dff", size: 8, frac: 0.92, angle: 0.2, diameterKm: 49244, ring: "faint" },
+      { name: "古柏帶", color: "#b8e8f2", size: 5, frac: 0.97, angle: -1.2 },
+    ],
+  },
+  {
+    name: "日球層與歐特雲", scale: "約 1.5 兆 km（10 萬 AU）", maxKm: 2e13, center: "太陽", centerColor: "#ffd23c",
+    bodies: [
+      { name: "古柏帶", color: "#b8e8f2", size: 6, frac: 0.52, angle: -1.2 },
+      { name: "日球層頂", color: "#7ee8a2", size: 5, frac: 0.66, angle: 0.9 },
+      { name: "歐特雲", color: "#b8c8ff", size: 7, frac: 0.94, angle: -0.5 },
+    ],
+  },
+  {
+    name: "鄰近恆星", scale: "約 12 光年", maxKm: 1.2e14, center: "太陽", centerColor: "#ffd23c",
+    bodies: [
+      { name: "比鄰星", color: "#ff9a8a", size: 7, frac: 0.62, angle: -0.9 },
+      { name: "半人馬座 α", color: "#ffe9a8", size: 8, frac: 0.66, angle: -0.55 },
+      { name: "巴納德星", color: "#ffb3e2", size: 6, frac: 0.74, angle: 1.8 },
+      { name: "天狼星", color: "#cfe4ff", size: 9, frac: 0.92, angle: 2.7 },
+    ],
+  },
+  {
+    name: "銀河系", scale: "直徑約 10 萬光年", maxKm: 9.5e17, center: "銀心（人馬座 A*）", centerColor: "#ffe9a8",
+    bodies: [
+      { name: "太陽（獵戶臂）", color: "#ffd23c", size: 6, frac: 0.55, angle: -0.8 },
+      { name: "英仙臂", color: "#8fd8e8", size: 5, frac: 0.78, angle: 0.7 },
+      { name: "矩尺臂", color: "#c3a6ff", size: 5, frac: 0.7, angle: 2.5 },
+    ],
+  },
+  {
+    name: "本星系群", scale: "約 1,000 萬光年", maxKm: 9.5e19, center: "銀河系", centerColor: "#cfe4ff",
+    bodies: [
+      { name: "仙女座星系", color: "#ffb3e2", size: 11, frac: 0.58, angle: -0.6 },
+      { name: "三角座星系", color: "#8fd8e8", size: 8, frac: 0.72, angle: 0.4 },
+      { name: "大麥哲倫雲", color: "#7ee8a2", size: 6, frac: 0.4, angle: 2.2 },
+    ],
+  },
+  {
+    name: "拉尼亞凱亞超星系團", scale: "約 5 億光年", maxKm: 4.7e21, center: "本星系群", centerColor: "#cfe4ff",
+    bodies: [
+      { name: "室女座星系團", color: "#ffd28f", size: 10, frac: 0.55, angle: -0.4 },
+      { name: "巨引源", color: "#ff9a8a", size: 9, frac: 0.85, angle: 1.2 },
+    ],
+  },
+  {
+    name: "可觀測宇宙", scale: "直徑約 930 億光年", maxKm: 8.8e23, center: "我們的位置", centerColor: "#5fc94e",
+    bodies: [
+      { name: "拉尼亞凱亞", color: "#ffd28f", size: 8, frac: 0.42, angle: -0.4 },
+      { name: "宇宙微波背景邊界", color: "#b8c8ff", size: 6, frac: 0.97, angle: 2.8 },
+    ],
+  },
+];
+
+function pixelCircle(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, color: string) {
+  const step = Math.max(2, Math.round(r / 4));
+  ctx.fillStyle = color;
+  for (let dy = -r; dy <= r; dy += step) {
+    for (let dx = -r; dx <= r; dx += step) {
+      if (dx * dx + dy * dy <= r * r) ctx.fillRect(x + dx - step / 2, y + dy - step / 2, step, step);
+    }
+  }
+  ctx.fillStyle = "rgba(255,255,255,0.35)";
+  ctx.fillRect(x - r * 0.45, y - r * 0.55, step, step);
+}
+
+function drawRocket(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, flame: boolean) {
+  const px = (dx: number, dy: number, w: number, h: number, c: string) => {
+    ctx.fillStyle = c;
+    ctx.fillRect(x + dx * s, y + dy * s, w * s, h * s);
+  };
+  px(-1, -6, 2, 2, "#ff5252"); // nose
+  px(-2, -4, 4, 6, "#e8eefc"); // body
+  px(-1, -3, 2, 2, "#4da3ff"); // window
+  px(-4, 0, 2, 3, "#ff8a3c"); // fins
+  px(2, 0, 2, 3, "#ff8a3c");
+  px(-2, 2, 4, 1, "#93a4c8");
+  if (flame) {
+    px(-1, 3, 2, 3, "#ffd23c");
+    px(-0.5, 6, 1, 2, "#ff8a3c");
+  }
+}
+
+// Destination anchors per map layer, in the same polar space as LAYERS
+// bodies (frac of the layer radius, angle). The rocket is always drawn at
+// its destination's anchor — at Earth it sits on the Earth marker, never
+// near the Sun — and interpolates anchor-to-anchor while traveling.
+const DEST_ANCHORS: Record<string, { frac: number; angle: number }>[] = [
+  // 0 地球與月球 (center: 地球・台北)
+  { earth: { frac: 0, angle: -0.7 }, moon: { frac: 0.72, angle: -0.7 }, mars: { frac: 0.97, angle: -1.6 }, belt: { frac: 0.97, angle: -0.2 }, jupiter: { frac: 0.97, angle: 1.1 }, saturn: { frac: 0.97, angle: 2.6 }, kuiper: { frac: 0.97, angle: -1.2 }, oort: { frac: 0.97, angle: -0.5 }, proxima: { frac: 0.97, angle: -0.9 }, galactic: { frac: 0.97, angle: -0.8 } },
+  // 1 內太陽系 (center: 太陽) — Earth body is frac .56 angle -.7; Moon hugs Earth
+  { earth: { frac: 0.56, angle: -0.7 }, moon: { frac: 0.6, angle: -0.58 }, mars: { frac: 0.68, angle: -1.6 }, belt: { frac: 0.84, angle: -0.2 }, jupiter: { frac: 0.97, angle: 1.1 }, saturn: { frac: 0.97, angle: 2.6 }, kuiper: { frac: 0.97, angle: -1.2 }, oort: { frac: 0.97, angle: -0.5 }, proxima: { frac: 0.97, angle: -0.9 }, galactic: { frac: 0.97, angle: -0.8 } },
+  // 2 外太陽系 (center: 太陽)
+  { earth: { frac: 0.42, angle: -0.7 }, moon: { frac: 0.45, angle: -0.6 }, mars: { frac: 0.5, angle: -1.6 }, belt: { frac: 0.55, angle: -0.2 }, jupiter: { frac: 0.66, angle: 1.1 }, saturn: { frac: 0.76, angle: 2.6 }, kuiper: { frac: 0.97, angle: -1.2 }, oort: { frac: 0.97, angle: -0.5 }, proxima: { frac: 0.97, angle: -0.9 }, galactic: { frac: 0.97, angle: -0.8 } },
+  // 3 日球層與歐特雲 (center: 太陽; whole inner system is a dot near the Sun)
+  { earth: { frac: 0.14, angle: -0.7 }, moon: { frac: 0.15, angle: -0.6 }, mars: { frac: 0.16, angle: -1.6 }, belt: { frac: 0.18, angle: -0.2 }, jupiter: { frac: 0.22, angle: 1.1 }, saturn: { frac: 0.26, angle: 2.6 }, kuiper: { frac: 0.52, angle: -1.2 }, oort: { frac: 0.94, angle: -0.5 }, proxima: { frac: 0.97, angle: -0.9 }, galactic: { frac: 0.97, angle: -0.8 } },
+  // 4 鄰近恆星 (center: 太陽)
+  { earth: { frac: 0.12, angle: -0.7 }, moon: { frac: 0.13, angle: -0.6 }, mars: { frac: 0.14, angle: -1.6 }, belt: { frac: 0.15, angle: -0.2 }, jupiter: { frac: 0.17, angle: 1.1 }, saturn: { frac: 0.19, angle: 2.6 }, kuiper: { frac: 0.24, angle: -1.2 }, oort: { frac: 0.42, angle: -0.5 }, proxima: { frac: 0.62, angle: -0.9 }, galactic: { frac: 0.97, angle: -0.8 } },
+  // 5 銀河系 (center: 銀心; Sun/Earth on the Orion arm)
+  { earth: { frac: 0.57, angle: -0.74 }, moon: { frac: 0.575, angle: -0.72 }, mars: { frac: 0.58, angle: -0.78 }, belt: { frac: 0.585, angle: -0.7 }, jupiter: { frac: 0.59, angle: -0.68 }, saturn: { frac: 0.595, angle: -0.66 }, kuiper: { frac: 0.6, angle: -0.64 }, oort: { frac: 0.61, angle: -0.62 }, proxima: { frac: 0.62, angle: -0.9 }, galactic: { frac: 0, angle: -0.8 } },
+  // 6 本星系群 (center: 銀河系)
+  { earth: { frac: 0.1, angle: -0.74 }, moon: { frac: 0.105, angle: -0.72 }, mars: { frac: 0.11, angle: -0.78 }, belt: { frac: 0.115, angle: -0.7 }, jupiter: { frac: 0.12, angle: -0.68 }, saturn: { frac: 0.125, angle: -0.66 }, kuiper: { frac: 0.13, angle: -0.64 }, oort: { frac: 0.135, angle: -0.62 }, proxima: { frac: 0.14, angle: -0.9 }, galactic: { frac: 0.06, angle: -0.8 } },
+  // 7 拉尼亞凱亞 (center: 本星系群)
+  { earth: { frac: 0.08, angle: -0.74 }, moon: { frac: 0.085, angle: -0.72 }, mars: { frac: 0.09, angle: -0.78 }, belt: { frac: 0.095, angle: -0.7 }, jupiter: { frac: 0.1, angle: -0.68 }, saturn: { frac: 0.105, angle: -0.66 }, kuiper: { frac: 0.11, angle: -0.64 }, oort: { frac: 0.115, angle: -0.62 }, proxima: { frac: 0.12, angle: -0.9 }, galactic: { frac: 0.05, angle: -0.8 } },
+  // 8 可觀測宇宙 (center: 我們的位置)
+  { earth: { frac: 0.07, angle: -0.74 }, moon: { frac: 0.075, angle: -0.72 }, mars: { frac: 0.08, angle: -0.78 }, belt: { frac: 0.085, angle: -0.7 }, jupiter: { frac: 0.09, angle: -0.68 }, saturn: { frac: 0.095, angle: -0.66 }, kuiper: { frac: 0.1, angle: -0.64 }, oort: { frac: 0.105, angle: -0.62 }, proxima: { frac: 0.11, angle: -0.9 }, galactic: { frac: 0.04, angle: -0.8 } },
+];
+// Layer that frames each destination (and the rocket heading there) best.
+const DEST_LAYER: Record<string, number> = {
+  earth: 0, moon: 0, mars: 1, belt: 1, jupiter: 2, saturn: 2, kuiper: 2, oort: 3, proxima: 4, galactic: 5,
+};
+const BODY_DEST: Record<string, string> = {
+  "地球": "earth", "月球": "moon", "火星": "mars", "黃帶區": "belt", "木星": "jupiter",
+  "土星": "saturn", "古柏帶": "kuiper", "歐特雲": "oort", "比鄰星": "proxima",
+};
+
+function anchorUnit(layer: number, destId: string): { ux: number; uy: number } {
+  const a = (DEST_ANCHORS[layer] ?? DEST_ANCHORS[0]!)[destId] ?? { frac: 0.1, angle: -0.7 };
+  return { ux: Math.cos(a.angle) * a.frac, uy: Math.sin(a.angle) * a.frac };
+}
+// Rocket position in unit space (multiples of the layer radius): docked at
+// its destination's anchor, or lerped anchor-to-anchor along the leg.
+function rocketUnit(state: State, layer: number, traveledKm: number): { ux: number; uy: number } {
+  if (state.leg) {
+    const from = anchorUnit(layer, state.leg.fromId);
+    const to = anchorUnit(layer, state.leg.toId);
+    const f = Math.min(1, Math.max(0, traveledKm / state.leg.distanceKm));
+    return { ux: from.ux + (to.ux - from.ux) * f, uy: from.uy + (to.uy - from.uy) * f };
+  }
+  return anchorUnit(layer, state.phase === "prelaunch" ? "earth" : state.currentId);
+}
+function bestLayerFor(state: State): number {
+  if (state.leg) return Math.max(DEST_LAYER[state.leg.fromId] ?? 0, DEST_LAYER[state.leg.toId] ?? 0);
+  return DEST_LAYER[state.phase === "prelaunch" ? "earth" : state.currentId] ?? 0;
+}
+
+function UniverseMap(props: {
+  state: State;
+  catalog: Catalog;
+  layer: number;
+  setLayer: (n: number) => void;
+  traveledKm: number;
+  selected: string | null; // "rocket" | destination id | null
+  onSelectRocket: () => void;
+  onSelectDest: (id: string) => void;
+  onClearSelection: () => void;
+}) {
+  const { state, catalog, layer, setLayer, traveledKm, selected, onSelectRocket, onSelectDest, onClearSelection } = props;
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 360, h: 340 });
+  const [view, setView] = useState({ scale: 1, ox: 0, oy: 0 });
+  const [follow, setFollow] = useState(false);
+  const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const dragInfo = useRef<{ moved: number; pinchDist: number }>({ moved: 0, pinchDist: 0 });
+  const hitTargets = useRef<{ id: string; x: number; y: number; r: number }[]>([]);
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      const rect = el.getBoundingClientRect();
+      setSize({ w: Math.max(280, rect.width), h: Math.max(300, Math.min(520, rect.width * 0.92)) });
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const destOf = (id: string) => catalog.destinations.find((d) => d.id === id) ?? catalog.destinations[0];
+
+  // Center the view on the rocket at a given layer/scale.
+  const centerOnRocket = (targetLayer: number, scale: number) => {
+    const u = rocketUnit(state, targetLayer, traveledKm);
+    const baseR = Math.min(size.w, size.h) * 0.42 * scale;
+    setView({ scale, ox: -u.ux * baseR, oy: -u.uy * baseR });
+  };
+  const locateRocket = () => {
+    const target = bestLayerFor(state);
+    setLayer(target);
+    centerOnRocket(target, target === 0 ? 1 : 1.15);
+    onSelectRocket();
+  };
+  // Follow mode: re-center whenever the rocket moves, the layer changes,
+  // or the canvas resizes. Manual dragging turns follow off (below).
+  useEffect(() => {
+    if (!follow) return;
+    const u = rocketUnit(state, layer, traveledKm);
+    const baseR = Math.min(size.w, size.h) * 0.42 * view.scale;
+    setView((v) => ({ ...v, ox: -u.ux * baseR, oy: -u.uy * baseR }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [follow, layer, state, traveledKm, size, view.scale]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = size.w * dpr;
+    canvas.height = size.h * dpr;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const L = LAYERS[layer] ?? LAYERS[0]!;
+    ctx.fillStyle = "#05081a";
+    ctx.fillRect(0, 0, size.w, size.h);
+    // deterministic pixel stars
+    let seed = 42 + layer * 1000;
+    const rand = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed / 2147483648;
+    };
+    for (let i = 0; i < 140; i++) {
+      const sx = rand() * size.w;
+      const sy = rand() * size.h;
+      ctx.fillStyle = rand() > 0.85 ? "#ffe9a8" : "#aebfe8";
+      const s = rand() > 0.9 ? 3 : 2;
+      ctx.fillRect(sx, sy, s, s);
+    }
+    const cx = size.w / 2 + view.ox;
+    const cy = size.h / 2 + view.oy;
+    const baseR = Math.min(size.w, size.h) * 0.42 * view.scale;
+    const px = (u: { ux: number; uy: number }) => ({ x: cx + u.ux * baseR, y: cy + u.uy * baseR });
+    const hits: { id: string; x: number; y: number; r: number }[] = [];
+    // orbit rings
+    ctx.strokeStyle = "rgba(120,150,220,0.25)";
+    ctx.lineWidth = 1;
+    for (const b of L.bodies) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, baseR * b.frac, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    // center body
+    pixelCircle(ctx, cx, cy, Math.max(10, baseR * 0.07), L.centerColor);
+    ctx.fillStyle = "#e8eefc";
+    ctx.font = "bold 12px 'Noto Sans TC', sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(L.center, cx, cy + Math.max(10, baseR * 0.07) + 16);
+    if (layer === 0) hits.push({ id: "earth", x: cx, y: cy, r: 40 });
+    // bodies
+    for (const b of L.bodies) {
+      const bx = cx + Math.cos(b.angle) * baseR * b.frac;
+      const by = cy + Math.sin(b.angle) * baseR * b.frac;
+      // Proportional size: log-scaled real diameter (Moon 3px -> Jupiter
+      // ~14px) so relative sizes are correct yet small bodies stay visible.
+      const br = (b.diameterKm
+        ? Math.min(15, Math.max(3, 3 + Math.log10(b.diameterKm / 3474) * 7))
+        : b.size) * Math.min(1.6, view.scale);
+      if (b.ring) {
+        ctx.save();
+        ctx.translate(bx, by);
+        ctx.scale(1, 0.34);
+        ctx.beginPath();
+        ctx.strokeStyle = b.ring === "strong" ? "rgba(232,210,154,0.95)" : "rgba(190,220,240,0.4)";
+        ctx.lineWidth = b.ring === "strong" ? Math.max(2.5, br * 0.32) : 1.5;
+        ctx.arc(0, 0, br * 1.65, 0, Math.PI * 2);
+        ctx.stroke();
+        if (b.ring === "strong") {
+          ctx.beginPath();
+          ctx.strokeStyle = "rgba(184,154,90,0.8)";
+          ctx.lineWidth = Math.max(1.5, br * 0.16);
+          ctx.arc(0, 0, br * 2.05, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+      pixelCircle(ctx, bx, by, br, b.color);
+      if (b.name === "木星") {
+        // cloud bands + Great Red Spot
+        ctx.fillStyle = "rgba(160,100,60,0.55)";
+        ctx.fillRect(bx - br * 0.8, by - br * 0.45, br * 1.6, Math.max(2, br * 0.22));
+        ctx.fillRect(bx - br * 0.85, by + br * 0.05, br * 1.7, Math.max(2, br * 0.2));
+        ctx.beginPath();
+        ctx.fillStyle = "#c0392b";
+        ctx.ellipse(bx + br * 0.32, by + br * 0.34, br * 0.3, br * 0.17, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (b.name === "地球") {
+        ctx.fillStyle = "#5fc94e";
+        ctx.fillRect(bx - br * 0.5, by - br * 0.35, br * 0.55, br * 0.45);
+        ctx.fillRect(bx + br * 0.15, by + br * 0.15, br * 0.45, br * 0.4);
+      }
+      ctx.fillStyle = "#dbe6ff";
+      ctx.font = "11px 'Noto Sans TC', sans-serif";
+      ctx.fillText(b.diameterKm ? `${b.name} ${b.diameterKm.toLocaleString()}km` : b.name, bx, by + br + 14);
+      const destId = BODY_DEST[b.name];
+      if (destId) hits.push({ id: destId, x: bx, y: by, r: 36 });
+    }
+    // Earth marker on layers where Earth is not already a body/center, so
+    // the rocket's home is always labeled (never confused with the Sun).
+    const earthIsDrawn = layer === 0 || L.bodies.some((b) => b.name === "地球");
+    if (!earthIsDrawn) {
+      const e = px(anchorUnit(layer, "earth"));
+      pixelCircle(ctx, e.x, e.y, 5, "#4da3ff");
+      ctx.fillStyle = "#bcd8ff";
+      ctx.font = "11px 'Noto Sans TC', sans-serif";
+      ctx.fillText("地球・台北", e.x, e.y + 18);
+      hits.push({ id: "earth", x: e.x, y: e.y, r: 36 });
+    }
+    // Moon marker next to Earth on the inner-system layer
+    if (layer === 1) {
+      const m = px(anchorUnit(layer, "moon"));
+      pixelCircle(ctx, m.x, m.y, 4, "#cfd6e4");
+      ctx.fillStyle = "#dbe6ff";
+      ctx.font = "11px 'Noto Sans TC', sans-serif";
+      ctx.fillText("月球", m.x, m.y - 10);
+      hits.push({ id: "moon", x: m.x, y: m.y, r: 36 });
+    }
+    // discovered planets (inner layers)
+    if (layer <= 2) {
+      state.discovered.slice(0, 8).forEach((p, i) => {
+        const ang = 0.8 + i * 0.75;
+        const frac = 0.45 + (i % 4) * 0.13;
+        const bx = cx + Math.cos(ang) * baseR * frac;
+        const by = cy + Math.sin(ang) * baseR * frac;
+        pixelCircle(ctx, bx, by, 5, p.color);
+        ctx.fillStyle = "#bff0c8";
+        ctx.font = "10px 'Noto Sans TC', sans-serif";
+        ctx.fillText(p.name, bx, by + 16);
+      });
+    }
+    // route: from the leg's origin anchor to its destination anchor
+    if (state.leg) {
+      const a = px(anchorUnit(layer, state.leg.fromId));
+      const b = px(anchorUnit(layer, state.leg.toId));
+      ctx.strokeStyle = "rgba(95,201,78,0.75)";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // destination marker + label
+      const dest = destOf(state.leg.toId);
+      pixelCircle(ctx, b.x, b.y, 6, dest?.color ?? "#ffd23c");
+      ctx.fillStyle = "#ffe9a8";
+      ctx.font = "bold 11px 'Noto Sans TC', sans-serif";
+      ctx.fillText(`目的地：${dest?.name ?? ""}`, b.x, b.y - 14);
+      hits.push({ id: state.leg.toId, x: b.x, y: b.y, r: 36 });
+    }
+    // selected destination ring
+    if (selected && selected !== "rocket") {
+      const s = px(anchorUnit(layer, selected));
+      ctx.strokeStyle = "#f2c94c";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 20, 0, Math.PI * 2);
+      ctx.stroke();
+      const dest = destOf(selected);
+      if (dest) {
+        ctx.fillStyle = "#f2c94c";
+        ctx.font = "bold 11px 'Noto Sans TC', sans-serif";
+        ctx.fillText(dest.name, s.x, s.y - 26);
+      }
+    }
+    // base landmarks
+    for (const base of state.bases) {
+      const bp = base.locationId ? px(anchorUnit(layer, base.locationId)) : px(rocketUnit(state, layer, traveledKm));
+      const bx2 = bp.x + 30, by2 = bp.y + 26;
+      ctx.fillStyle = "#f2c94c";
+      ctx.fillRect(bx2 - 6, by2 - 2, 12, 9);
+      ctx.beginPath();
+      ctx.moveTo(bx2 - 8, by2 - 2); ctx.lineTo(bx2, by2 - 10); ctx.lineTo(bx2 + 8, by2 - 2);
+      ctx.closePath(); ctx.fillStyle = "#ff8a3c"; ctx.fill();
+      ctx.fillStyle = "#ffe9a8";
+      ctx.font = "bold 10px 'Noto Sans TC', sans-serif";
+      ctx.fillText(`🏠 ${base.name}`, bx2, by2 + 18);
+    }
+    // rescue / supply-pod landmarks racing toward the rocket (ETA label)
+    for (const m of state.supplyMissions) {
+      if (m.status !== "enroute") continue;
+      const fromU = m.source === "earth"
+        ? anchorUnit(layer, "earth")
+        : (() => { const b = state.bases[0]; return b?.locationId ? anchorUnit(layer, b.locationId) : anchorUnit(layer, "earth"); })();
+      const toU = rocketUnit(state, layer, traveledKm);
+      const total = Math.max(1, m.etaAt - m.calledAt);
+      const f = Math.min(1, Math.max(0, (Date.now() - m.calledAt) / total));
+      const mp = px({ ux: fromU.ux + (toU.ux - fromU.ux) * f, uy: fromU.uy + (toU.uy - fromU.uy) * f });
+      drawRocket(ctx, mp.x + 18, mp.y - 18, 1.9, true);
+      const remainMin = Math.max(0, Math.ceil((m.etaAt - Date.now()) / 60000));
+      ctx.font = "bold 10px 'Noto Sans TC', sans-serif";
+      const label = `${m.source === "earth" ? "🚀 地球救援" : "📦 基地物資艙"} ETA ${remainMin} 分`;
+      const w = ctx.measureText(label).width + 10;
+      ctx.fillStyle = "rgba(60,40,0,0.88)";
+      ctx.fillRect(mp.x + 18 - w / 2, mp.y - 52, w, 16);
+      ctx.fillStyle = "#ffe9a8";
+      ctx.fillText(label, mp.x + 18, mp.y - 41);
+    }
+    // rocket: at its anchor (Earth orbit when home), offset a touch so it
+    // doesn't cover the planet marker when docked.
+    const ru = rocketUnit(state, layer, traveledKm);
+    const rp = px(ru);
+    const docked = !state.leg;
+    const rx = rp.x + (docked ? -26 : 0);
+    const ry = rp.y + (docked ? -22 : 0);
+    if (docked) {
+      ctx.strokeStyle = "rgba(95,201,78,0.55)";
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([3, 4]);
+      ctx.beginPath();
+      ctx.moveTo(rp.x, rp.y);
+      ctx.lineTo(rx, ry);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    if (selected === "rocket") {
+      ctx.strokeStyle = "#f2c94c";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(rx, ry, 30, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(242,201,76,0.45)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(rx, ry, 38, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    drawRocket(ctx, rx, ry, 2.8, state.phase === "traveling");
+    const rocketLabel =
+      state.phase === "prelaunch"
+        ? "🚀 火箭・台北待命"
+        : state.leg
+          ? "🚀 我們的火箭"
+          : state.currentId === "earth"
+            ? "🚀 火箭・地球軌道"
+            : `🚀 火箭・停靠${destOf(state.currentId)?.name ?? ""}`;
+    ctx.font = "bold 11px 'Noto Sans TC', sans-serif";
+    const labelW = ctx.measureText(rocketLabel).width + 12;
+    ctx.fillStyle = selected === "rocket" ? "rgba(120,90,10,0.9)" : "rgba(5,20,10,0.85)";
+    ctx.fillRect(rx - labelW / 2, ry - 46, labelW, 18);
+    ctx.fillStyle = "#bff0c8";
+    ctx.fillText(rocketLabel, rx, ry - 33);
+    hits.push({ id: "rocket", x: rx, y: ry, r: 52 });
+    hitTargets.current = hits;
+  }, [size, view, layer, state, traveledKm, selected, catalog]);
+
+  const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    (e.target as HTMLCanvasElement).setPointerCapture(e.pointerId);
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    dragInfo.current.moved = 0;
+    if (pointers.current.size === 2) {
+      const [a, b] = [...pointers.current.values()];
+      if (a && b) dragInfo.current.pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+    }
+  };
+  const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const prev = pointers.current.get(e.pointerId);
+    if (!prev) return;
+    const dx = e.clientX - prev.x;
+    const dy = e.clientY - prev.y;
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    dragInfo.current.moved += Math.abs(dx) + Math.abs(dy);
+    if (dragInfo.current.moved > 12 && follow) setFollow(false);
+    if (pointers.current.size === 2) {
+      const [a, b] = [...pointers.current.values()];
+      if (a && b) {
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        if (dragInfo.current.pinchDist > 0) {
+          const ratio = dist / dragInfo.current.pinchDist;
+          setView((v) => ({ ...v, scale: Math.min(4, Math.max(0.45, v.scale * ratio)) }));
+        }
+        dragInfo.current.pinchDist = dist;
+      }
+    } else if (pointers.current.size === 1) {
+      setView((v) => ({ ...v, ox: v.ox + dx, oy: v.oy + dy }));
+    }
+  };
+  const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    pointers.current.delete(e.pointerId);
+    if (dragInfo.current.moved < 8) {
+      const rect = canvasRef.current?.getBoundingClientRect();
+      if (rect) {
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        // nearest target within its (generous) touch radius; rocket first
+        const sorted = [...hitTargets.current].sort((a, b) =>
+          a.id === "rocket" ? -1 : b.id === "rocket" ? 1 : Math.hypot(x - a.x, y - a.y) - Math.hypot(x - b.x, y - b.y),
+        );
+        const hit = sorted.find((t) => Math.hypot(x - t.x, y - t.y) <= t.r);
+        if (!hit) onClearSelection();
+        else if (hit.id === "rocket") onSelectRocket();
+        else onSelectDest(hit.id);
+      }
+    }
+  };
+  const onWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    const factor = e.deltaY < 0 ? 1.12 : 0.89;
+    setView((v) => {
+      const next = v.scale * factor;
+      if (next > 2.6 && layer > 0) {
+        setLayer(layer - 1);
+        return { scale: 1.1, ox: 0, oy: 0 };
+      }
+      if (next < 0.55 && layer < LAYERS.length - 1) {
+        setLayer(layer + 1);
+        return { scale: 1.6, ox: 0, oy: 0 };
+      }
+      return { ...v, scale: Math.min(4, Math.max(0.45, next)) };
+    });
+  };
+
+  const L = LAYERS[layer] ?? LAYERS[0]!;
+  return (
+    <div>
+      <div ref={wrapRef} className="relative overflow-hidden rounded border-[3px] border-black">
+        <canvas
+          ref={canvasRef}
+          style={{ width: size.w, height: size.h, touchAction: "none" }}
+          className="pixelated block cursor-grab active:cursor-grabbing"
+          aria-label={`宇宙地圖：${L.name}，可拖曳平移、滾輪或雙指縮放，點火箭或行星選取查看`}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerUp}
+          onWheel={onWheel}
+        />
+        <div className="pointer-events-none absolute left-2 top-2 rounded bg-black/60 px-2 py-1 text-xs">
+          <span className="pixel-font font-bold text-[var(--gold)]">第 {layer + 1}/9 層・{L.name}</span>
+          <span className="ml-2 text-[var(--dim)]">尺度 {L.scale}（距離對數尺度；星球大小依真實直徑對數比例，標示 km）</span>
+        </div>
+        {follow && (
+          <div className="pointer-events-none absolute bottom-2 right-2 rounded bg-black/60 px-2 py-1 text-xs font-bold text-[var(--accent)]">
+            ◎ 跟隨火箭中
+          </div>
+        )}
+      </div>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button type="button" className="block-btn bg-[var(--orange)] px-3 py-1.5 text-sm text-black" onClick={locateRocket}>
+          ◎ 定位火箭
+        </button>
+        <button
+          type="button"
+          aria-pressed={follow}
+          className={`block-btn px-3 py-1.5 text-sm ${follow ? "bg-[var(--accent)] text-[var(--on-accent)]" : "bg-[var(--surface2)]"}`}
+          onClick={() => {
+            if (!follow) locateRocket();
+            setFollow((f) => !f);
+          }}
+        >
+          跟隨火箭：{follow ? "開" : "關"}
+        </button>
+        <button type="button" className="block-btn bg-[var(--surface2)] px-3 py-1.5 text-sm" onClick={onSelectRocket}>
+          🚀 選取火箭
+        </button>
+        <span className="self-center text-xs text-[var(--dim)]">點地圖上的火箭或行星可選取查看</span>
+      </div>
+      <div className="mt-2 flex items-center gap-2">
+        <button
+          type="button"
+          aria-label="縮小地圖（看更大範圍）"
+          className="block-btn bg-[var(--surface2)] px-3 py-1 text-lg"
+          onClick={() => {
+            if (layer < LAYERS.length - 1) setLayer(layer + 1);
+            setView({ scale: 1, ox: 0, oy: 0 });
+          }}
+        >
+          −
+        </button>
+        <input
+          type="range"
+          min={0}
+          max={LAYERS.length - 1}
+          step={1}
+          value={layer}
+          aria-label="宇宙縮放層級"
+          className="min-w-0 flex-1 accent-[var(--accent)]"
+          onChange={(e) => {
+            setLayer(Number(e.target.value));
+            setView({ scale: 1, ox: 0, oy: 0 });
+          }}
+        />
+        <button
+          type="button"
+          aria-label="放大地圖（看更小範圍）"
+          className="block-btn bg-[var(--surface2)] px-3 py-1 text-lg"
+          onClick={() => {
+            if (layer > 0) setLayer(layer - 1);
+            setView({ scale: 1, ox: 0, oy: 0 });
+          }}
+        >
+          ＋
+        </button>
+      </div>
+      <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-[var(--dim)]">
+        {LAYERS.map((l, i) => (
+          <button
+            key={l.name}
+            type="button"
+            aria-label={`切換到${l.name}層`}
+            className={i === layer ? "font-bold text-[var(--gold)] underline" : "hover:text-[var(--text)]"}
+            onClick={() => {
+              setLayer(i);
+              setView({ scale: 1, ox: 0, oy: 0 });
+            }}
+          >
+            {l.name}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// --------------------------------------------------------------------- app
+
+// Launch overlay lifetime. Progress and completion are derived from the
+// wall-clock start timestamp (never from accumulated timer ticks), so if
+// iOS WebView throttles/freezes timers mid-animation, the first tick after
+// it resumes jumps straight to the correct progress — or finishes.
+const LAUNCH_ANIM_MS = 4200;
+
+const DEFAULT_NAMES = ["阿哲", "小芸", "大熊", "米亞", "老陳", "小葵", "阿凱", "星野"];
+const DEFAULT_ITEMS: Record<string, number> = {
+  food: 8, water: 8, oxygen: 10, fuel: 6, medicine: 4, parts: 6, solar: 3,
+  seeds: 2, drill: 1, armorplate: 3, laserparts: 2, missiles: 3, comms: 1, books: 2,
+};
+
+export function App() {
+  const queryClient = useQueryClient();
+  const query = useQuery({
+    queryKey: ["mission"],
+    queryFn: () => api.getState({}),
+    refetchInterval: 15000,
+    // A transient web/network failure should recover by itself instead of
+    // stranding the player on an error; the mission lives server-side.
+    retry: 3,
+    retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 8000),
+    refetchOnWindowFocus: true,
+  });
+  // Read-only friend/spectator view (e.g. a Pinggy link shared so a friend
+  // can watch progress): opened with #spectator=1, or toggled in the status
+  // bar. It renders progress only — no control buttons at all — so watching
+  // can never change or reset the mission.
+  const [spectatorLocked] = useState(() => {
+    const params = new URLSearchParams(window.location.hash.slice(1));
+    return params.get("spectator") === "1" || params.get("view") === "spectator";
+  });
+  const [spectator, setSpectator] = useState(spectatorLocked);
+  const setSpectatorMode = (on: boolean) => {
+    setSpectator(on);
+    const params = new URLSearchParams(window.location.hash.slice(1));
+    if (on) params.set("spectator", "1");
+    else params.delete("spectator");
+    const hash = params.toString();
+    window.history.replaceState(null, "", hash ? `#${hash}` : window.location.pathname + window.location.search);
+  };
+  const [nowMs, setNowMs] = useState(Date.now());
+  useEffect(() => {
+    const iv = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(iv);
+  }, []);
+
+  // Control is fully open for now (no key gate); the server keeps the auth
+  // structure so locking can return later without a migration.
+  const [notice, setNotice] = useState("");
+  // null = auto: frame the rocket's current leg/home (Earth orbit at start),
+  // never default to a Sun-centered view that hides where the rocket is.
+  const [layerChoice, setLayerChoice] = useState<number | null>(null);
+  const [selected, setSelected] = useState<string | null>(null); // "rocket" | dest id
+  const [showCabin, setShowCabin] = useState(true);
+  // 0 = no overlay; otherwise the wall-clock ms when the launch animation
+  // started. Only set by a successful launch in this session, so reopening
+  // an already-launched mission never replays it.
+  const [launchAnim, setLaunchAnim] = useState(0);
+  const [launchNow, setLaunchNow] = useState(0);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [planetFocus, setPlanetFocus] = useState("saturn");
+
+  // Auto-finish the launch animation at its deadline. Three independent
+  // paths, all comparing Date.now() against the start timestamp: a render
+  // tick, a deadline timeout, and visibility/focus regain (the case where
+  // iOS froze timers while the app was backgrounded or the screen locked).
+  useEffect(() => {
+    if (launchAnim <= 0) return;
+    const deadline = launchAnim + LAUNCH_ANIM_MS;
+    const check = () => {
+      const now = Date.now();
+      if (now >= deadline) setLaunchAnim(0);
+      else setLaunchNow(now);
+    };
+    check();
+    const iv = setInterval(check, 50);
+    const to = setTimeout(check, Math.max(0, deadline - Date.now()) + 60);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") check();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", check);
+    window.addEventListener("pageshow", check);
+    // If timers were frozen, the user's next tap/keypress also re-checks
+    // the deadline against the wall clock and dismisses a finished overlay.
+    window.addEventListener("pointerdown", check, true);
+    window.addEventListener("keydown", check, true);
+    return () => {
+      clearInterval(iv);
+      clearTimeout(to);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", check);
+      window.removeEventListener("pageshow", check);
+      window.removeEventListener("pointerdown", check, true);
+      window.removeEventListener("keydown", check, true);
+    };
+  }, [launchAnim]);
+
+  // prelaunch setup (local until launch)
+  const [crewCount, setCrewCount] = useState(4);
+  const [names, setNames] = useState<string[]>(DEFAULT_NAMES);
+  const [engineId, setEngineId] = useState("ion");
+  const [items, setItems] = useState<Record<string, number>>(DEFAULT_ITEMS);
+  const [setupSpeed, setSetupSpeed] = useState(60);
+
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: ["mission"] });
+  const onError = (e: unknown) => setNotice(friendlyError(e));
+
+  const simpleMut = useMutation({
+    mutationFn: async (fn: () => Promise<{ message?: string; ok?: boolean }>) => await fn(),
+    onSuccess: (r) => {
+      if (r.message) setNotice(r.message);
+      invalidate();
+    },
+    onError,
+    onSettled: invalidate,
+  });
+  const run = (fn: () => Promise<{ message?: string; ok?: boolean }>) => simpleMut.mutate(fn);
+
+  const data = query.data;
+  const state = data?.state;
+  const catalog = data?.catalog;
+
+  const engine = catalog?.engines.find((e) => e.id === state?.engineId);
+  const heroFx = state ? heroFactors(state) : null;
+  const effectiveSpeedKmS = engine ? engine.speedKmS * (heroFx?.speedFactor ?? 1) : 0;
+  const traveledKm = useMemo(() => {
+    if (!state?.leg || !engine) return 0;
+    const elapsedReal = Math.max(0, (nowMs - query.dataUpdatedAt) / 1000);
+    const extra = state.pendingEvent ? 0 : effectiveSpeedKmS * elapsedReal * state.speed;
+    return Math.min(state.leg.distanceKm, state.leg.traveledKm + extra);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, engine, nowMs, query.dataUpdatedAt, effectiveSpeedKmS]);
+
+  // When a hazard event's response deadline passes, refetch so the server
+  // auto-bypasses it and travel resumes — deadline is an absolute
+  // timestamp, so this also fires correctly after iOS froze timers.
+  const eventDeadline = state?.pendingEvent?.deadlineAt;
+  useEffect(() => {
+    if (!eventDeadline) return;
+    const ms = eventDeadline - Date.now();
+    const to = setTimeout(() => queryClient.invalidateQueries({ queryKey: ["mission"] }), Math.max(0, ms) + 600);
+    return () => clearTimeout(to);
+  }, [eventDeadline, queryClient]);
+
+  // Error first: previously the loading branch swallowed query failures
+  // (state stays undefined), so a failed load spun forever instead of
+  // offering a retry. Cached state still renders below with a banner.
+  if (query.error && (!state || !catalog)) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[var(--bg)] px-4 text-center text-[var(--text)]">
+        <p className="pixel-font text-lg font-bold">無法讀取任務狀態</p>
+        <p className="max-w-md text-sm text-[var(--dim)]">{friendlyError(query.error)}</p>
+        <button
+          type="button"
+          className="block-btn min-h-12 bg-[var(--accent)] px-6 py-2 text-[var(--on-accent)]"
+          disabled={query.isFetching}
+          onClick={() => query.refetch()}
+        >
+          {query.isFetching ? "重新連線中…" : "重新載入任務"}
+        </button>
+      </div>
+    );
+  }
+  if (query.isPending || !state || !catalog) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[var(--bg)] text-[var(--text)]">
+        <p className="pixel-font">連線到台北任務控制中心…</p>
+      </div>
+    );
+  }
+
+  const destOf = (id: string) => catalog.destinations.find((d) => d.id === id) ?? catalog.destinations[0]!;
+  const currentDest = destOf(state.currentId);
+  const legDest = state.leg ? destOf(state.leg.toId) : null;
+  const legFrac = state.leg ? Math.min(1, traveledKm / state.leg.distanceKm) : 0;
+  const remainingGameSec = state.leg && engine ? (state.leg.distanceKm - traveledKm) / effectiveSpeedKmS : 0;
+  const etaRealMs = nowMs + (remainingGameSec / state.speed) * 1000;
+  const beta = engine ? Math.min(engine.speedKmS / 299792.458, 0.999) : 0;
+  const dilation = Math.sqrt(1 - beta * beta);
+
+  const setupWeight =
+    crewCount * catalog.crewWeightKg +
+    catalog.items.reduce((sum, i) => sum + (items[i.id] ?? 0) * i.weightKg, 0);
+  const overweight = setupWeight > catalog.weightLimitKg;
+  const stockOf = (resource: string) =>
+    catalog.items
+      .filter((i) => i.resource === resource)
+      .reduce((sum, i) => sum + (items[i.id] ?? 0) * i.amount, 0);
+  const enduranceDays = Math.floor(
+    Math.min(stockOf("food") / (0.9 * crewCount), stockOf("water") / (2.2 * crewCount), stockOf("oxygen") / (0.84 * crewCount)),
+  );
+
+  const phaseLabel =
+    state.phase === "prelaunch"
+      ? "尚未出發・台北發射場待命"
+      : state.phase === "traveling"
+        ? `航行中：${destOf(state.leg!.fromId).name} → ${legDest?.name}`
+        : state.currentId === "earth"
+          ? "已升空・地球軌道待命"
+          : `停靠中：${currentDest.name}`;
+
+  const layer = layerChoice ?? bestLayerFor(state);
+  const currentDistKm = state.leg
+    ? destOf(state.leg.fromId).distFromEarthKm +
+      (destOf(state.leg.toId).distFromEarthKm - destOf(state.leg.fromId).distFromEarthKm) * legFrac
+    : currentDest.distFromEarthKm;
+  const positionLabel =
+    state.phase === "prelaunch"
+      ? "台北發射場（尚未升空）"
+      : state.leg
+        ? `${destOf(state.leg.fromId).name} → ${legDest?.name} 航行中（${(legFrac * 100).toFixed(1)}%）`
+        : state.currentId === "earth"
+          ? "地球軌道（台北上空）"
+          : `停靠${currentDest.name}`;
+  const selectedDest = selected && selected !== "rocket" ? destOf(selected) : null;
+  const eventSecondsLeft = state.pendingEvent?.deadlineAt
+    ? Math.max(0, Math.ceil((state.pendingEvent.deadlineAt - nowMs) / 1000))
+    : null;
+  const crewN = Math.max(1, state.crew.length);
+  const daysLeft = (k: string) => {
+    const meta = RESOURCE_META[k];
+    if (!meta?.perDay) return null;
+    return (state.resources[k] ?? 0) / meta.perDay(crewN, state.tech);
+  };
+  const endurance = Math.min(daysLeft("food") ?? 0, daysLeft("water") ?? 0, daysLeft("oxygen") ?? 0);
+  const aliveCrewList = state.crew.filter((c) => c.alive !== false);
+  const avgHealth = aliveCrewList.length ? aliveCrewList.reduce((a, c) => a + c.health, 0) / aliveCrewList.length : 0;
+  const avgMorale = aliveCrewList.length ? aliveCrewList.reduce((a, c) => a + c.morale, 0) / aliveCrewList.length : 0;
+  const selectRocket = () => {
+    setSelected("rocket");
+    if (state.phase !== "prelaunch") {
+      setShowCabin(true);
+      requestAnimationFrame(() =>
+        document.getElementById("cabin-panel")?.scrollIntoView({ behavior: "smooth", block: "start" }),
+      );
+    }
+  };
+
+  // Launch progress from timestamps: even if the CSS animation or timers
+  // are frozen by the WebView, position is recomputed from elapsed real
+  // time on every render, and past the deadline the overlay is gone.
+  // Date.now() at render too: any re-render after the deadline (refetch,
+  // interaction) hides a finished overlay even if every timer was frozen.
+  const launchElapsed = launchAnim > 0 ? Math.max(launchNow, nowMs, Date.now()) - launchAnim : 0;
+  const showLaunch = launchAnim > 0 && launchElapsed < LAUNCH_ANIM_MS;
+  const launchFrac = showLaunch ? Math.min(1, Math.max(0, launchElapsed / LAUNCH_ANIM_MS)) : 0;
+  const launchEased = launchFrac * launchFrac * (3 - 2 * launchFrac); // smoothstep
+  const launchYvh = -10 - launchEased * 84; // on the pad (visible) → off-screen top
+  const launchScale = 1 - launchEased * 0.45;
+  const launchAltitudeKm = Math.round(launchEased * 400); // ~ISS orbit height
+
+  // Read-only progress view for friends (e.g. shared through a Pinggy
+  // link): same server state, auto-refreshing, but no controls whatsoever.
+  if (spectator) {
+    const heroName = (id: string) => catalog.heroes.find((h) => h.id === id)?.name ?? id;
+    const planted = state.greenhouse.plots.filter(Boolean).length;
+    return (
+      <div className="min-h-screen bg-[var(--bg)] pb-safe text-[var(--text)]">
+        <SafeAreaTopScrim backgroundColor="var(--bg)" />
+        <main className="mx-auto max-w-3xl px-3 pb-10 pt-3 sm:px-4">
+          <div className="block-panel flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2">
+            <span className="pixel-font rounded bg-[var(--gold)] px-2 py-1 text-sm font-bold text-black">
+              👁 朋友觀看模式（唯讀）
+            </span>
+            <span className="text-sm text-[var(--dim)]">
+              台北 <span className="pixel-font">{fmtClock(new Date(nowMs), "Asia/Taipei")}</span>・每 15 秒自動更新
+            </span>
+            <button
+              type="button"
+              className="block-btn ml-auto bg-[var(--surface2)] px-3 py-1.5 text-sm"
+              onClick={() => query.refetch()}
+            >
+              立即更新進度
+            </button>
+            {!spectatorLocked && (
+              <button
+                type="button"
+                className="block-btn bg-[var(--bg)] px-3 py-1.5 text-sm"
+                onClick={() => setSpectatorMode(false)}
+              >
+                回到操控模式
+              </button>
+            )}
+          </div>
+          {query.error && (
+            <div role="alert" className="block-panel mt-3 px-3 py-2 text-sm">
+              {friendlyError(query.error)}
+            </div>
+          )}
+          <h1 className="pixel-font mt-4 text-xl font-bold sm:text-2xl">🚀 {phaseLabel}</h1>
+          {state.launchedAt && (
+            <p className="mt-1 text-sm text-[var(--dim)]">
+              地球時間已過 {fmtDuration(state.earthGameSec)}・船員時間 {fmtDuration(state.crewGameSec)}・時間倍率 {state.speed}x
+            </p>
+          )}
+          {state.lastSummary && <p className="mt-1 text-sm text-[var(--dim)]">{state.lastSummary}</p>}
+          {state.leg && engine ? (
+            <section aria-label="航行進度" className="block-panel mt-3 p-3">
+              <div className="flex flex-wrap justify-between gap-2 text-sm">
+                <span>
+                  {destOf(state.leg.fromId).name} → <strong>{legDest?.name}</strong>・已飛 {fmtKm(traveledKm)} / {fmtKm(state.leg.distanceKm)}
+                </span>
+                <span>{engine.name}・剩餘航程 {fmtDuration(remainingGameSec)}（遊戲時間）</span>
+              </div>
+              <div className="mt-2 h-5 overflow-hidden rounded border-[3px] border-black bg-[var(--bg)]" role="progressbar" aria-valuenow={Math.round(legFrac * 100)} aria-valuemin={0} aria-valuemax={100} aria-label="航行進度">
+                <div className="h-full bg-[var(--accent)] transition-all" style={{ width: `${legFrac * 100}%` }} />
+              </div>
+              <p className="mt-1 text-xs text-[var(--dim)]">
+                進度 {(legFrac * 100).toFixed(1)}%・預計抵達（台北時間）：{fmtDateTime(etaRealMs)}
+              </p>
+            </section>
+          ) : (
+            <section aria-label="目前位置" className="block-panel mt-3 p-3 text-sm">
+              目前位置：<strong>{positionLabel}</strong>
+            </section>
+          )}
+          <section aria-label="船員與船體" className="block-panel mt-3 p-3">
+            <h2 className="pixel-font font-bold">🛸 船員與船體</h2>
+            <p className="mt-1 text-sm text-[var(--dim)]">
+              船體完整度 {Math.round(state.hull)}%・平均健康 {Math.round(avgHealth)}%・平均心情 {Math.round(avgMorale)}%・溫室種植中 {planted} 格
+            </p>
+            <ul className="mt-2 grid gap-1 text-sm sm:grid-cols-2">
+              {state.crew.map((c) => (
+                <li key={c.name} className={c.alive === false ? "opacity-70 grayscale" : undefined}>
+                  {c.alive === false ? "🕯" : "🧑‍🚀"} {c.name}（{c.role}）
+                  {c.alive === false ? `・已過世（${c.deathCause ?? "紀念"}）` : `・健康 ${Math.round(c.health)}%・心情 ${Math.round(c.morale)}%`}
+                </li>
+              ))}
+              {state.pets.map((pet) => (
+                <li key={pet.name}>{pet.icon} {pet.name}（{pet.species}・船上寵物）</li>
+              ))}
+              {state.temporaryCrew.map((h) => (
+                <li key={`${h.heroId}-${h.joinedAt}`}>🦸 {heroName(h.heroId)}（臨時船員，來自{h.sourceName}）</li>
+              ))}
+            </ul>
+          </section>
+          <section aria-label="物資存量" className="block-panel mt-3 p-3">
+            <h2 className="pixel-font font-bold">📦 物資存量</h2>
+            <ul className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-3">
+              {Object.keys(RESOURCE_LABELS).map((k) => (
+                <li key={k}>
+                  {RESOURCE_LABELS[k]} <strong className="pixel-font">{Math.floor(state.resources[k] ?? 0)}</strong> {RESOURCE_META[k]?.unit ?? ""}
+                </li>
+              ))}
+            </ul>
+          </section>
+          <section aria-label="救援、基地與地球新聞" className="block-panel mt-3 p-3 text-sm">
+            <h2 className="pixel-font font-bold">🆘 救援・基地・地球新聞</h2>
+            <p className="mt-1 text-[var(--dim)]">
+              目前飛船「{state.shipName}」第 {state.shipGeneration} 代・基地 {state.bases.length} 座
+              {state.bases.length > 0 && `（${state.bases.map((b) => b.name).join("、")}）`}
+              {state.worldEconomy && `・世界經濟指數 ${state.worldEconomy.index}（${state.worldEconomy.date}）`}
+            </p>
+            {state.supplyMissions.filter((m) => m.status === "enroute").map((m) => (
+              <p key={m.id} className="mt-1 font-bold text-[var(--gold)]">
+                {m.source === "earth" ? "🚀" : "📦"} {m.sourceName}競速中，預計 {fmtDateTime(m.etaAt)} 抵達
+                {m.extra ? "（額外補給）" : ""}
+              </p>
+            ))}
+            {state.earthNews.slice(-2).reverse().map((item) => (
+              <p key={item.id} className="mt-1">📰 <strong>{item.title}</strong>（{item.source}）— {item.summary}</p>
+            ))}
+            {state.earthNews.length === 0 && <p className="mt-1 text-[var(--dim)]">等待地球新聞傳輸中……</p>}
+          </section>
+          <section aria-label="船員 OS 近期對話" className="block-panel mt-3 p-3">
+            <CrewOsPanel entries={data?.crewOs ?? []} />
+          </section>
+          {data && <MissionLog commits={data.commits} />}
+          <p className="mt-3 text-xs text-[var(--dim)]">
+            這是唯讀觀看畫面，只顯示目前進度，不會改變任務。進度存在伺服器端同一條任務線，重新整理也會接續最新狀態。
+          </p>
+        </main>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[var(--bg)] pb-safe text-[var(--text)]">
+      <SafeAreaTopScrim backgroundColor="var(--bg)" />
+      {showLaunch && (
+        <div className="fixed inset-0 z-50 flex flex-col items-center overflow-hidden bg-[#05081a]" role="status" aria-label="火箭發射動畫">
+          <p className="pixel-font mt-10 px-4 text-center text-2xl font-bold text-[var(--gold)]">台北發射場・升空！</p>
+          <p className="pixel-font mt-2 text-sm text-[var(--dim)]">
+            高度 {launchAltitudeKm} km・{Math.round(launchFrac * 100)}%
+          </p>
+          <div
+            className="mt-auto flex flex-col items-center will-change-transform"
+            style={{ transform: `translateY(${launchYvh}vh) scale(${launchScale})` }}
+          >
+            <div className="launch-shake text-[110px] leading-none">🚀</div>
+            <div className="launch-flame -mt-6 text-6xl leading-none">🔥</div>
+          </div>
+          <div className="absolute inset-x-0 bottom-safe-offset-6 flex flex-col items-center gap-3 px-6">
+            <div
+              className="h-3 w-full max-w-xs overflow-hidden rounded border-2 border-black bg-[var(--surface2)]"
+              role="progressbar"
+              aria-valuenow={Math.round(launchFrac * 100)}
+              aria-valuemax={100}
+              aria-label="升空進度"
+            >
+              <div className="h-full bg-[var(--orange)]" style={{ width: `${launchFrac * 100}%` }} />
+            </div>
+            <button
+              type="button"
+              className="block-btn min-h-12 bg-[var(--accent)] px-8 py-3 text-base text-[var(--on-accent)]"
+              onClick={() => setLaunchAnim(0)}
+            >
+              跳過動畫
+            </button>
+          </div>
+        </div>
+      )}
+
+      <main className="mx-auto max-w-6xl px-3 pb-10 pt-3 sm:px-4">
+        {/* status bar */}
+        <div className="block-panel flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2">
+          <span className="pixel-font rounded bg-[var(--accent)] px-2 py-1 text-sm font-bold text-[var(--on-accent)]">
+            🎮 全開放控制
+          </span>
+          <span className="text-sm">
+            台北 <span className="pixel-font font-bold">{fmtClock(new Date(nowMs), "Asia/Taipei")}</span>
+          </span>
+          <span className="text-sm text-[var(--dim)]">
+            UTC <span className="pixel-font">{fmtClock(new Date(nowMs), "UTC")}</span>
+          </span>
+          <label className="flex items-center gap-1 text-sm">
+            時間倍率
+            <select
+              aria-label="時間倍率"
+              value={state.phase === "prelaunch" ? setupSpeed : state.speed}
+              className="rounded border-2 border-[var(--border)] bg-[var(--surface2)] px-2 py-1 disabled:opacity-40"
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (state.phase === "prelaunch") setSetupSpeed(v);
+                else run(async () => await api.setSpeed({ speed: v }));
+              }}
+            >
+              {catalog.speeds.map((s) => (
+                <option key={s} value={s}>
+                  {s}x{s === 1 ? "（真實時間）" : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className="block-btn ml-auto bg-[var(--gold)] px-3 py-1.5 text-sm text-black"
+            onClick={() => setSpectatorMode(true)}
+          >
+            👁 朋友觀看模式（唯讀）
+          </button>
+        </div>
+
+        {query.error && (
+          <div role="alert" className="block-panel mt-3 px-3 py-2 text-sm">
+            {friendlyError(query.error)}
+            <button type="button" className="block-btn ml-3 bg-[var(--accent)] px-3 py-1 text-sm text-[var(--on-accent)]" onClick={() => query.refetch()}>
+              重新連線
+            </button>
+          </div>
+        )}
+        {notice && (
+          <div role="status" className="block-panel mt-3 border-[var(--accent)] px-3 py-2 text-sm">
+            {notice}
+            <button type="button" aria-label="關閉通知" className="float-right px-2 font-bold" onClick={() => setNotice("")}>
+              ✕
+            </button>
+          </div>
+        )}
+
+        {/* mission headline */}
+        <div className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h1 className="pixel-font text-xl font-bold sm:text-2xl">
+            🚀 {phaseLabel}
+            {state.phase === "traveling" && <span className="blink ml-2 text-[var(--accent)]">●</span>}
+          </h1>
+          {state.launchedAt && (
+            <span className="text-sm text-[var(--dim)]">
+              地球時間已過 {fmtDuration(state.earthGameSec)}・船員時間 {fmtDuration(state.crewGameSec)}
+              {beta > 0.01 && `（${beta.toFixed(2)}c，時間膨脹係數 ${dilation.toFixed(3)}）`}
+            </span>
+          )}
+        </div>
+        {state.lastSummary && <p className="mt-1 text-sm text-[var(--dim)]">{state.lastSummary}</p>}
+
+        {/* map */}
+        <section aria-label="宇宙地圖" className="block-panel mt-3 p-2 sm:p-3">
+          <UniverseMap
+            state={state}
+            catalog={catalog}
+            layer={layer}
+            setLayer={setLayerChoice}
+            traveledKm={traveledKm}
+            selected={selected}
+            onSelectRocket={selectRocket}
+            onSelectDest={(id) => setSelected(id)}
+            onClearSelection={() => setSelected(null)}
+          />
+          {selected === "rocket" && (
+            <div className="mt-3 rounded border-[3px] border-[var(--gold)] bg-[var(--surface2)] p-3" role="status" aria-label="火箭狀態面板">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="pixel-font text-base font-bold text-[var(--gold)]">🚀 火箭狀態（已選取）</h2>
+                <button type="button" className="block-btn ml-auto bg-[var(--bg)] px-2.5 py-1 text-xs" onClick={() => setSelected(null)}>
+                  關閉選取
+                </button>
+              </div>
+              <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-3">
+                <div><dt className="text-xs text-[var(--dim)]">目前位置</dt><dd className="font-bold">{positionLabel}</dd></div>
+                <div><dt className="text-xs text-[var(--dim)]">目的地</dt><dd className="font-bold">{legDest ? legDest.name : "無（待命）"}</dd></div>
+                <div>
+                  <dt className="text-xs text-[var(--dim)]">{state.leg ? "距離目的地" : "距離地球"}</dt>
+                  <dd className="font-bold">{state.leg ? fmtKm(Math.max(0, state.leg.distanceKm - traveledKm)) : fmtKm(currentDistKm)}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-[var(--dim)]">速度</dt>
+                  <dd className="font-bold">
+                    {state.leg && engine
+                      ? effectiveSpeedKmS >= 1000
+                        ? `${(effectiveSpeedKmS / 299792.458).toFixed(2)} 倍光速`
+                        : `${Math.round(effectiveSpeedKmS)} km/s${heroFx && heroFx.speedFactor > 1 ? "（鋼鐵人加速）" : ""}`
+                      : `待命（${engine?.name ?? ""}）`}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-[var(--dim)]">預計抵達（台北時間）</dt>
+                  <dd className="font-bold">{state.leg ? fmtDateTime(etaRealMs) : "—"}</dd>
+                </div>
+                <div><dt className="text-xs text-[var(--dim)]">船體／船員</dt><dd className="font-bold">{Math.round(state.hull)}%・{state.crew.length} 人</dd></div>
+              </dl>
+              {state.phase !== "prelaunch" && (
+                <button
+                  type="button"
+                  className="block-btn mt-2 bg-[var(--accent)] px-3 py-1.5 text-sm text-[var(--on-accent)]"
+                  onClick={() => {
+                    setShowCabin(true);
+                    requestAnimationFrame(() =>
+                      document.getElementById("cabin-panel")?.scrollIntoView({ behavior: "smooth", block: "start" }),
+                    );
+                  }}
+                >
+                  查看船艙（船員生活與物資）
+                </button>
+              )}
+            </div>
+          )}
+          {selectedDest && (
+            <div className="mt-3 rounded border-[3px] border-[var(--gold)] bg-[var(--surface2)] p-3" role="status" aria-label={`${selectedDest.name}資訊面板`}>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-block h-4 w-4 border-2 border-black" style={{ background: selectedDest.color }} aria-hidden />
+                <h2 className="pixel-font text-base font-bold text-[var(--gold)]">{selectedDest.name}（已選取）</h2>
+                <button type="button" className="block-btn ml-auto bg-[var(--bg)] px-2.5 py-1 text-xs" onClick={() => setSelected(null)}>
+                  關閉選取
+                </button>
+              </div>
+              <p className="mt-1 text-sm text-[var(--dim)]">
+                {selectedDest.desc}
+                {selectedDest.mineName && ` 可採：${selectedDest.mineName}。`}
+                {selectedDest.diameterKm > 0 ? ` 直徑 ${selectedDest.diameterKm.toLocaleString()} km・${selectedDest.bodyType}・${selectedDest.ring}。` : ` ${selectedDest.bodyType}・${selectedDest.ring}。`}
+              </p>
+              <p className="pixel-font mt-1 text-sm">
+                距目前位置 {fmtKm(Math.max(Math.abs(selectedDest.distFromEarthKm - currentDistKm), 0))}
+                {engine && `・航行約 ${fmtDuration(Math.max(Math.abs(selectedDest.distFromEarthKm - currentDistKm), 100000) / effectiveSpeedKmS)}（${engine.name}${heroFx && heroFx.speedFactor > 1 ? "＋鋼鐵人加速" : ""}）`}
+              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  aria-label={`設定航向前往${selectedDest.name}`}
+                  disabled={state.phase !== "arrived" || state.currentId === selectedDest.id}
+                  className="block-btn bg-[var(--accent)] px-4 py-1.5 text-sm text-[var(--on-accent)]"
+                  onClick={() => run(async () => await api.depart({ destinationId: selectedDest.id }))}
+                >
+                  航向{selectedDest.name}
+                </button>
+                <button
+                  type="button"
+                  aria-label={`放大查看${selectedDest.name}細節`}
+                  className="block-btn bg-[var(--gold)] px-3 py-1.5 text-sm text-black"
+                  onClick={() => {
+                    const map: Record<string, string> = { earth: "earth", moon: "moon", mars: "mars", jupiter: "jupiter", saturn: "saturn" };
+                    setPlanetFocus(map[selectedDest.id] ?? "saturn");
+                    requestAnimationFrame(() =>
+                      document.getElementById("planet-explorer")?.scrollIntoView({ behavior: "smooth", block: "start" }),
+                    );
+                  }}
+                >
+                  🔍 放大看星球細節
+                </button>
+                <span className="text-xs text-[var(--dim)]">
+                  {state.currentId === selectedDest.id && state.phase === "arrived"
+                    ? "火箭目前就在這裡。"
+                    : state.phase === "traveling"
+                      ? "航行中不能改航向，抵達後可再出發。"
+                      : state.phase === "prelaunch"
+                        ? "尚未發射，先完成出發準備。"
+                        : "按下後火箭將出發前往。"}
+                </span>
+              </div>
+            </div>
+          )}
+          {state.leg && engine && (
+            <div className="mt-3">
+              <div className="flex flex-wrap justify-between gap-2 text-sm">
+                <span>
+                  {destOf(state.leg.fromId).name} → <strong>{legDest?.name}</strong>・已飛 {fmtKm(traveledKm)} / {fmtKm(state.leg.distanceKm)}
+                </span>
+                <span>
+                  {engine.name} {engine.speedKmS >= 1000 ? `${(engine.speedKmS / 299792.458).toFixed(2)}c` : `${engine.speedKmS} km/s`}
+                  ・剩餘航程 {fmtDuration(remainingGameSec)}（遊戲時間）
+                </span>
+              </div>
+              <div className="mt-1 h-5 overflow-hidden rounded border-[3px] border-black bg-[var(--bg)]" role="progressbar" aria-valuenow={Math.round(legFrac * 100)} aria-valuemin={0} aria-valuemax={100} aria-label="航行進度">
+                <div className="h-full bg-[var(--accent)] transition-all" style={{ width: `${legFrac * 100}%` }} />
+              </div>
+              <p className="mt-1 text-xs text-[var(--dim)]">
+                預計抵達（台北時間，依目前 {state.speed}x 倍率）：{fmtDateTime(etaRealMs)}・進度 {(legFrac * 100).toFixed(1)}%
+              </p>
+            </div>
+          )}
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button
+              type="button"
+              aria-expanded={showCabin}
+              className="block-btn bg-[var(--gold)] px-3 py-1.5 text-sm text-black"
+              onClick={() => {
+                const next = !showCabin;
+                setShowCabin(next);
+                if (next)
+                  requestAnimationFrame(() =>
+                    document.getElementById("cabin-panel")?.scrollIntoView({ behavior: "smooth", block: "start" }),
+                  );
+              }}
+            >
+              {showCabin ? "收起船艙" : "查看船艙（船員與物資）"}
+            </button>
+            <span className="self-center text-xs text-[var(--dim)]">船體完整度 {Math.round(state.hull)}%</span>
+            <span className="h-4 w-32 self-center overflow-hidden rounded border-2 border-black bg-[var(--bg)]">
+              <span className="block h-full" style={{ width: `${state.hull}%`, background: state.hull > 50 ? "var(--accent)" : state.hull > 25 ? "var(--gold)" : "var(--red)" }} />
+            </span>
+          </div>
+        </section>
+
+        <PlanetExplorer key={planetFocus} catalog={catalog} initialId={planetFocus} />
+
+        {/* pending event */}
+        {state.pendingEvent && (
+          <section aria-label="航行事件" className="block-panel mt-3 border-[var(--red)] p-3">
+            <h2 className="pixel-font text-lg font-bold text-[var(--red)]">⚠ {state.pendingEvent.title}</h2>
+            <p className="mt-1 text-sm">{state.pendingEvent.desc}</p>
+            <p className="mt-1 text-sm font-bold text-[var(--gold)]" role="timer" aria-label="事件回應倒數">
+              {eventSecondsLeft !== null
+                ? eventSecondsLeft > 0
+                  ? `⏱ 請在 ${eventSecondsLeft} 秒內回應；逾時未回應將自動繞過，航行繼續。`
+                  : "⏱ 已逾時，正在自動繞過…"
+                : "⏱ 逾時未回應將自動繞過，航行繼續。"}
+            </p>
+            <p className="mt-1 text-xs text-[var(--dim)]">事件處理前航行暫停，物資仍在消耗。</p>
+            {(state.pendingEvent.kind === "aliens" || state.pendingEvent.kind === "alienCreature") && (
+              <LaserAim state={state} onNotice={setNotice} />
+            )}
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button type="button" disabled={false} className="block-btn bg-[var(--surface2)] px-4 py-2" onClick={() => run(async () => await api.resolveEvent({ choice: "detour" }))}>
+                繞行（燃料 -30）
+              </button>
+              <button type="button" disabled={false} className="block-btn bg-[var(--red)] px-4 py-2 text-white" onClick={() => run(async () => await api.resolveEvent({ choice: "fight" }))}>
+                迎戰（雷射／飛彈）
+              </button>
+              <button type="button" disabled={false} className="block-btn bg-[var(--orange)] px-4 py-2 text-black" onClick={() => run(async () => await api.resolveEvent({ choice: "flee" }))}>
+                全速逃離（燃料 -50）
+              </button>
+              {(state.pendingEvent.kind === "aliens" || state.pendingEvent.kind === "alienCreature") && (
+                <button type="button" className="block-btn bg-[var(--gold)] px-4 py-2 text-black" onClick={() => run(async () => await api.resolveEvent({ choice: "pay" }))}>
+                  付物資引開（食物 30・水 30）
+                </button>
+              )}
+              {state.pendingEvent.kind === "planet" && (
+                <button type="button" disabled={false} className="block-btn bg-[var(--accent)] px-4 py-2 text-[var(--on-accent)]" onClick={() => run(async () => await api.resolveEvent({ choice: "dock" }))}>
+                  停靠補給
+                </button>
+              )}
+            </div>
+          </section>
+        )}
+
+        {state.missionEnded && (
+          <section aria-label="任務結束" className="block-panel mt-3 border-[var(--red)] p-4 text-center">
+            <p className="text-5xl" aria-hidden>🕯</p>
+            <h2 className="pixel-font mt-2 text-xl font-bold">任務結束：{state.endReason ?? "全體船員過世"}</h2>
+            <p className="mx-auto mt-1 max-w-xl text-sm text-[var(--dim)]">
+              「{state.shipName}」靜靜漂流在宇宙中，成為一座紀念碑。船員的黑白紀念照片與任務紀錄都還在下方。
+              要重新開始一條新任務線，請用下方「重置任務」並二次確認——不會自動重置。
+            </p>
+          </section>
+        )}
+
+        {/* cabin: crew status + all supplies, right under the map so it is
+            never buried below other panels; numbers come from the single
+            server mission state and refresh as time advances. */}
+        {showCabin && state.phase !== "prelaunch" && (
+          <section id="cabin-panel" aria-label="船艙：船員狀態與物資" className="block-panel mt-3 scroll-mt-3 p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="pixel-font text-lg font-bold">🛸 船艙：船員狀態與物資</h2>
+              <span className="text-xs text-[var(--dim)]">隨任務時間即時更新</span>
+              <button type="button" className="block-btn ml-auto bg-[var(--surface2)] px-2.5 py-1 text-xs" onClick={() => setShowCabin(false)}>
+                收起船艙
+              </button>
+            </div>
+            <div className="mt-2 grid grid-cols-2 gap-2 text-center sm:grid-cols-4">
+              <div className="rounded border-2 border-[var(--border)] bg-[var(--surface2)] px-2 py-1.5">
+                <p className="text-xs text-[var(--dim)]">船員平均健康</p>
+                <p className="pixel-font text-lg font-bold">{Math.round(avgHealth)}%</p>
+              </div>
+              <div className="rounded border-2 border-[var(--border)] bg-[var(--surface2)] px-2 py-1.5">
+                <p className="text-xs text-[var(--dim)]">船員平均心情</p>
+                <p className="pixel-font text-lg font-bold">{Math.round(avgMorale)}%</p>
+              </div>
+              <div className="rounded border-2 border-[var(--border)] bg-[var(--surface2)] px-2 py-1.5">
+                <p className="text-xs text-[var(--dim)]">食物／水／氧氣續航</p>
+                <p className="pixel-font text-lg font-bold">約 {Math.floor(endurance)} 天</p>
+              </div>
+              <div className="rounded border-2 border-[var(--border)] bg-[var(--surface2)] px-2 py-1.5">
+                <p className="text-xs text-[var(--dim)]">船體完整度</p>
+                <p className="pixel-font text-lg font-bold">{Math.round(state.hull)}%</p>
+              </div>
+            </div>
+
+            <h3 className="pixel-font mt-3 font-bold">
+              船員（存活 {aliveCrewList.length} 人{state.crew.length > aliveCrewList.length ? `・已過世 ${state.crew.length - aliveCrewList.length} 人` : ""}）・飛船「{state.shipName}」第 {state.shipGeneration} 代
+            </h3>
+            {state.pets.length > 0 && (
+              <p className="mt-1 text-sm">
+                船上寵物：{state.pets.map((pet) => `${pet.icon} ${pet.name}（${pet.species}，來自${pet.sourceName}，提升船員心情）`).join("・")}
+              </p>
+            )}
+            <div className="mt-1 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              {state.crew.map((c, i) => {
+                const dead = c.alive === false;
+                const activity = ACTIVITIES[(Math.floor(nowMs / 3600000) + i * 3) % ACTIVITIES.length];
+                const status = dead ? "已過世・永遠懷念" : c.health < 50 ? "⚠ 健康警戒" : c.morale < 40 ? "心情低落，需要休息" : c.health < 75 ? "略有疲勞" : "狀態良好";
+                return (
+                  <div key={`${c.name}-${i}`} className={`rounded border-2 bg-[var(--surface2)] p-2 ${dead ? "border-[var(--dim)] opacity-80" : "border-[var(--border)]"}`}>
+                    <p className={`font-bold ${dead ? "grayscale" : ""}`}>
+                      <span className="mr-1 inline-block text-2xl" aria-hidden>{dead ? "🕯" : "🧑‍🚀"}</span>
+                      {c.name} <span className="text-sm text-[var(--gold)]">{c.role}</span>
+                      {dead && <span className="ml-2 rounded border border-[var(--dim)] px-1.5 py-0.5 text-[11px] text-[var(--dim)]">黑白紀念照片</span>}
+                    </p>
+                    <p className="text-xs text-[var(--dim)]">
+                      {dead
+                        ? `${c.deathCause ?? "已過世"}${c.diedAt ? `・${fmtDateTime(c.diedAt)}` : ""}・${status}`
+                        : `正在${activity}・${status}`}
+                    </p>
+                    <p className="mt-1 flex justify-between text-xs"><span>健康</span><span className="pixel-font font-bold">{Math.round(c.health)}%</span></p>
+                    <div className="h-3 overflow-hidden rounded border-2 border-black bg-[var(--bg)]" role="progressbar" aria-valuenow={Math.round(c.health)} aria-valuemax={100} aria-label={`${c.name}健康`}>
+                      <div className="h-full" style={{ width: `${c.health}%`, background: c.health > 50 ? "var(--accent)" : "var(--red)" }} />
+                    </div>
+                    <p className="mt-1 flex justify-between text-xs"><span>心情</span><span className="pixel-font font-bold">{Math.round(c.morale)}%</span></p>
+                    <div className="h-3 overflow-hidden rounded border-2 border-black bg-[var(--bg)]" role="progressbar" aria-valuenow={Math.round(c.morale)} aria-valuemax={100} aria-label={`${c.name}心情`}>
+                      <div className="h-full bg-[var(--gold)]" style={{ width: `${c.morale}%` }} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <CrewOsPanel entries={data?.crewOs ?? []} />
+
+            <h3 className="pixel-font mt-3 font-bold">
+              🦸 臨時船員・復仇者英雄（{state.temporaryCrew.length}/{catalog.maxTemporaryCrew}）
+            </h3>
+            {state.temporaryCrew.length === 0 ? (
+              <p className="mt-1 text-sm text-[var(--dim)]">
+                目前沒有英雄在船上。在小行星／小星球探險遭遇時有機會遇到鋼鐵人、美國隊長、雷神索爾等英雄，
+                付物資邀請上船，能力真的生效（加速航行、植物快長、提升船員精神體力等），停留一段時間後自動離開。
+              </p>
+            ) : (
+              <>
+                <div className="mt-1 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  {state.temporaryCrew.map((h) => {
+                    const hero = catalog.heroes.find((x) => x.id === h.heroId);
+                    if (!hero) return null;
+                    const remainingCrewSec = Math.max(
+                      0,
+                      h.expiresAtCrewSec - state.crewGameSec -
+                        ((nowMs - query.dataUpdatedAt) / 1000) * state.speed * dilation,
+                    );
+                    const remainingDays = remainingCrewSec / 86400;
+                    const remainingRealSec = state.speed > 0 ? remainingCrewSec / (state.speed * dilation) : 0;
+                    return (
+                      <div key={h.heroId} className="flex gap-3 rounded border-2 border-[var(--gold)] bg-[var(--surface2)] p-2">
+                        <HeroIcon hero={hero} size={52} />
+                        <div className="min-w-0">
+                          <p className="font-bold">
+                            {hero.name} <span className="text-sm text-[var(--gold)]">{hero.title}・臨時船員</span>
+                          </p>
+                          <p className="text-xs text-[var(--accent)]">能力生效中：{hero.ability}</p>
+                          <p className="text-xs text-[var(--dim)]">
+                            來自{h.sourceName}・{fmtDateTime(h.joinedAt)} 加入
+                          </p>
+                          <p className="pixel-font text-xs font-bold">
+                            剩餘停留 {remainingDays.toFixed(1)} 遊戲日（真實約 {fmtDuration(remainingRealSec)}，{fmtDateTime(nowMs + remainingRealSec * 1000)} 離開）
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                <p className="mt-2 text-sm">
+                  目前生效加成：
+                  {[
+                    heroFx && heroFx.speedFactor > 1 ? `航速 +${Math.round((heroFx.speedFactor - 1) * 100)}%` : null,
+                    heroFx && heroFx.plantFactor > 1 ? `植物成長 ×${heroFx.plantFactor.toFixed(1)}` : null,
+                    heroFx && heroFx.moraleBonus > 0 ? `船員心情目標 +${heroFx.moraleBonus}` : null,
+                    heroFx && heroFx.explorationBonus > 0 ? `探險物資 +${Math.round(heroFx.explorationBonus * 100)}%` : null,
+                    heroFx && heroFx.answerDiscount > 0 ? "看答案半價" : null,
+                    heroFx && heroFx.researchDiscount > 0 ? "研發成本 -25%" : null,
+                    state.temporaryCrew.some((h) => h.heroId === "hulk") ? "採礦產量 ×2" : null,
+                    state.temporaryCrew.some((h) => h.heroId === "thor") ? "事件傷害 -50%・電力補充・維修優惠" : null,
+                    state.temporaryCrew.some((h) => h.heroId === "captain") ? "健康恢復加速" : null,
+                  ].filter(Boolean).join("・") || "—"}
+                </p>
+              </>
+            )}
+
+            <h3 className="pixel-font mt-3 font-bold">物資存量（全部）</h3>
+            <div className="mt-1 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+              {Object.entries(RESOURCE_LABELS).map(([k, label]) => {
+                const v = state.resources[k] ?? 0;
+                const meta = RESOURCE_META[k] ?? { unit: "單位", ref: 100 };
+                const days = daysLeft(k);
+                const pct = days !== null ? Math.min(100, (days / 30) * 100) : Math.min(100, (v / meta.ref) * 100);
+                const status = v <= 0 ? "已用完" : (days !== null && days < 7) || pct < 15 ? "不足" : (days !== null && days < 20) || pct < 40 ? "偏低" : "充足";
+                const barColor = status === "充足" ? "var(--accent)" : status === "偏低" ? "var(--gold)" : "var(--red)";
+                return (
+                  <div key={k} className={`rounded border-2 px-2 py-1.5 ${status === "不足" || status === "已用完" ? "border-[var(--red)]" : "border-[var(--border)]"}`}>
+                    <p className="flex justify-between text-xs text-[var(--dim)]">
+                      <span>{label}</span>
+                      <span style={{ color: barColor }} className="font-bold">{status}</span>
+                    </p>
+                    <p className="pixel-font text-lg font-bold">
+                      {Math.floor(v)} <span className="text-xs font-normal text-[var(--dim)]">{meta.unit}</span>
+                    </p>
+                    <div className="h-2.5 overflow-hidden rounded border-2 border-black bg-[var(--bg)]" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemax={100} aria-label={`${label}剩餘比例`}>
+                      <div className="h-full" style={{ width: `${pct}%`, background: barColor }} />
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-[var(--dim)]">
+                      {days !== null ? `約可用 ${Math.floor(days)} 天` : `存量 ${Math.round(pct)}%`}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+
+            <h3 className="pixel-font mt-3 font-bold">採集元素（引擎與研發原料）</h3>
+            <div className="mt-1 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+              {Object.entries(ELEMENT_LABELS).map(([k, label]) => {
+                const v = state.elements[k] ?? 0;
+                return (
+                  <div key={k} className="rounded border-2 border-[var(--border)] px-2 py-1.5">
+                    <p className="flex justify-between text-xs text-[var(--dim)]">
+                      <span>{label}</span>
+                      <span>{v > 0 ? "有存量" : "尚無"}</span>
+                    </p>
+                    <p className="pixel-font text-lg font-bold">{Math.floor(v)} <span className="text-xs font-normal text-[var(--dim)]">單位</span></p>
+                  </div>
+                );
+              })}
+            </div>
+            <p className="mt-2 text-xs text-[var(--dim)]">
+              目前引擎：{engine?.name}（{engine && engine.speedKmS >= 1000 ? `${(engine.speedKmS / 299792.458).toFixed(2)} 倍光速` : `${engine?.speedKmS} km/s`}）
+              {beta > 0.01 && `・船員時間流速為地球的 ${dilation.toFixed(3)} 倍`}
+              ・物資條以 30 天用量（消耗品）或參考存量為滿格。
+            </p>
+          </section>
+        )}
+
+        {state.phase !== "prelaunch" && (
+          <SurvivalPanel state={state} catalog={catalog} nowMs={nowMs} />
+        )}
+
+        {state.phase !== "prelaunch" && (
+          <GreenhousePanel state={state} catalog={catalog} nowMs={nowMs} fetchedAt={query.dataUpdatedAt} />
+        )}
+
+        {state.phase === "prelaunch" ? (
+          <section aria-label="出發準備" className="block-panel mt-3 p-3 sm:p-4">
+            <h2 className="pixel-font text-lg font-bold">🧑‍🚀 出發準備：台北 → 月球 → 火星 → 黃帶區</h2>
+            <p className="mt-1 text-sm text-[var(--dim)]">
+              選船員、引擎與物資，總重上限 {catalog.weightLimitKg.toLocaleString()} kg（含船員每人 {catalog.crewWeightKg} kg）。
+            </p>
+
+            <h3 className="pixel-font mt-4 font-bold">船員人數（2–8 人）</h3>
+            <div className="mt-1 flex items-center gap-3">
+              <button type="button" aria-label="減少船員" disabled={crewCount <= 2} className="block-btn bg-[var(--surface2)] px-3 py-1 text-lg" onClick={() => setCrewCount((c) => Math.max(2, c - 1))}>
+                −
+              </button>
+              <span className="pixel-font text-xl font-bold" aria-label="目前船員人數">{crewCount} 人</span>
+              <button type="button" aria-label="增加船員" disabled={crewCount >= 8} className="block-btn bg-[var(--surface2)] px-3 py-1 text-lg" onClick={() => setCrewCount((c) => Math.min(8, c + 1))}>
+                ＋
+              </button>
+            </div>
+            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              {Array.from({ length: crewCount }, (_, i) => (
+                <label key={i} className="flex items-center gap-2 rounded border-2 border-[var(--border)] bg-[var(--surface2)] px-2 py-1.5 text-sm">
+                  <span className="shrink-0 font-bold text-[var(--gold)]">{catalog.roles[i]}</span>
+                  <input
+                    aria-label={`${catalog.roles[i]}姓名`}
+                    disabled={false}
+                    maxLength={20}
+                    value={names[i] ?? ""}
+                    onChange={(e) => setNames((ns) => ns.map((n, j) => (j === i ? e.target.value : n)))}
+                    className="min-w-0 flex-1 rounded bg-[var(--bg)] px-2 py-1"
+                  />
+                </label>
+              ))}
+            </div>
+
+            <h3 className="pixel-font mt-4 font-bold">引擎（決定航行時間）</h3>
+            <div className="mt-1 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              {catalog.engines.filter((e) => e.initial).map((e) => (
+                <button
+                  key={e.id}
+                  type="button"
+                  disabled={false}
+                  aria-pressed={engineId === e.id}
+                  onClick={() => setEngineId(e.id)}
+                  className={`block-btn p-3 text-left ${engineId === e.id ? "bg-[var(--accent)] text-[var(--on-accent)]" : "bg-[var(--surface2)]"}`}
+                >
+                  <span className="block font-bold">{e.name}</span>
+                  <span className="pixel-font block text-sm">{e.speedKmS} km/s</span>
+                  <span className="block text-xs opacity-80">
+                    到月球約 {fmtDuration(384400 / e.speedKmS)}・到火星約 {fmtDuration(225_000_000 / e.speedKmS)}
+                  </span>
+                  <span className="mt-1 block text-xs opacity-80">{e.desc}</span>
+                </button>
+              ))}
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <h3 className="pixel-font font-bold">物資（AI 生成清單，自由搭配）</h3>
+              <button
+                type="button"
+                disabled={simpleMut.isPending}
+                className="block-btn bg-[var(--gold)] px-3 py-1.5 text-sm text-black"
+                onClick={() =>
+                  run(async () => {
+                    const r = await api.suggestLoadout({ crewCount, engineId });
+                    setItems(r.items);
+                    return { message: r.note };
+                  })
+                }
+              >
+                🤖 AI 建議配裝
+              </button>
+            </div>
+            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {catalog.items.map((item) => (
+                <div key={item.id} className="flex items-center gap-2 rounded border-2 border-[var(--border)] bg-[var(--surface2)] px-2 py-1.5">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-bold">
+                      {item.name}
+                      <span className="ml-1 text-xs font-normal text-[var(--dim)]">
+                        {item.weightKg} kg/{item.unit}
+                      </span>
+                    </p>
+                    <p className="text-xs text-[var(--dim)]">{item.desc}</p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={`減少${item.name}`}
+                    disabled={(items[item.id] ?? 0) <= 0}
+                    className="block-btn bg-[var(--bg)] px-2.5 py-0.5"
+                    onClick={() => setItems((it) => ({ ...it, [item.id]: Math.max(0, (it[item.id] ?? 0) - 1) }))}
+                  >
+                    −
+                  </button>
+                  <span className="pixel-font w-8 text-center font-bold" aria-label={`${item.name}數量`}>
+                    {items[item.id] ?? 0}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`增加${item.name}`}
+                    disabled={(items[item.id] ?? 0) >= item.maxQty}
+                    className="block-btn bg-[var(--bg)] px-2.5 py-0.5"
+                    onClick={() => setItems((it) => ({ ...it, [item.id]: Math.min(item.maxQty, (it[item.id] ?? 0) + 1) }))}
+                  >
+                    ＋
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-4">
+              <div className="flex flex-wrap justify-between text-sm">
+                <span>
+                  總重 <strong className={overweight ? "text-[var(--red)]" : ""}>{setupWeight.toLocaleString()} kg</strong> / {catalog.weightLimitKg.toLocaleString()} kg
+                  {overweight && <span className="ml-2 font-bold text-[var(--red)]">超重，不能發射！</span>}
+                </span>
+                <span>預估續航（食物／水／氧氣）：約 {enduranceDays} 天</span>
+              </div>
+              <div className="mt-1 h-5 overflow-hidden rounded border-[3px] border-black bg-[var(--bg)]" role="progressbar" aria-valuenow={setupWeight} aria-valuemax={catalog.weightLimitKg} aria-label="總重量">
+                <div
+                  className="h-full transition-all"
+                  style={{
+                    width: `${Math.min(100, (setupWeight / catalog.weightLimitKg) * 100)}%`,
+                    background: overweight ? "var(--red)" : "var(--gold)",
+                  }}
+                />
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={overweight || simpleMut.isPending}
+              className="block-btn mt-4 w-full bg-[var(--orange)] px-6 py-3 text-lg text-black sm:w-auto"
+              onClick={() =>
+                run(async () => {
+                  const r = await api.launch({
+                    crew: Array.from({ length: crewCount }, (_, i) => ({
+                      name: (names[i] ?? "").trim() || DEFAULT_NAMES[i] || `船員${i + 1}`,
+                      role: catalog.roles[i] ?? "船員",
+                    })),
+                    engineId,
+                    items,
+                    speed: setupSpeed,
+                  });
+                  // Play the liftoff overlay once, here in the session that
+                  // launched. Reduced-motion users go straight to mission
+                  // control; reopening later never replays it.
+                  setLayerChoice(0); // liftoff view: Earth & Moon, rocket in Earth orbit
+                  setSelected("rocket");
+                  if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+                    setLaunchNow(Date.now());
+                    setLaunchAnim(Date.now());
+                  }
+                  return r;
+                })
+              }
+            >
+              🚀 從台北發射！
+            </button>
+          </section>
+        ) : (
+          <>
+            {/* destinations & actions */}
+            <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
+              <section aria-label="航線與目的地" className="block-panel p-3">
+                <h2 className="pixel-font text-lg font-bold">🗺 航線（月球 → 火星 → 黃帶區 → 更遠）</h2>
+                <div className="mt-2 space-y-1.5">
+                  {catalog.destinations.map((d) => {
+                    const isCurrent = state.phase === "arrived" && state.currentId === d.id;
+                    const isTarget = state.leg?.toId === d.id;
+                    const dist = Math.max(Math.abs(d.distFromEarthKm - currentDest.distFromEarthKm), 100000);
+                    const travelSec = engine ? dist / effectiveSpeedKmS : 0;
+                    return (
+                      <div key={d.id} className={`flex items-center gap-2 rounded border-2 px-2 py-1.5 ${selected === d.id ? "border-[var(--gold)] bg-[var(--surface2)]" : isCurrent || isTarget ? "border-[var(--accent)] bg-[var(--surface2)]" : "border-[var(--border)]"}`}>
+                        <span className="inline-block h-4 w-4 shrink-0 border-2 border-black" style={{ background: d.color }} aria-hidden />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-bold">
+                            <button
+                              type="button"
+                              aria-label={`選取目的地${d.name}`}
+                              aria-pressed={selected === d.id}
+                              className="text-left font-bold underline-offset-2 hover:underline"
+                              onClick={() => setSelected(d.id)}
+                            >
+                              {d.name}
+                            </button>
+                            {isCurrent && <span className="ml-2 text-[var(--accent)]">● 目前位置</span>}
+                            {isTarget && <span className="ml-2 text-[var(--gold)]">● 航向中</span>}
+                            {selected === d.id && <span className="ml-2 text-[var(--gold)]">◎ 已選取</span>}
+                          </p>
+                          <p className="text-xs text-[var(--dim)]">
+                            {d.desc}
+                            {d.mineName && ` 可採：${d.mineName}。`}
+                            {d.diameterKm > 0 ? ` 直徑 ${d.diameterKm.toLocaleString()} km・${d.ring}。` : ` ${d.bodyType}。`}
+                          </p>
+                        </div>
+                        {!isCurrent && !isTarget && (
+                          <div className="shrink-0 text-right">
+                            <p className="pixel-font text-xs text-[var(--dim)]">
+                              {fmtKm(dist)}・約 {fmtDuration(travelSec)}
+                            </p>
+                            <button
+                              type="button"
+                              disabled={state.phase === "traveling"}
+                              aria-label={`航向${d.name}`}
+                              className="block-btn mt-0.5 bg-[var(--accent)] px-3 py-1 text-sm text-[var(--on-accent)]"
+                              onClick={() => run(async () => await api.depart({ destinationId: d.id }))}
+                            >
+                              航向
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                <p className="mt-2 text-xs text-[var(--dim)]">航行時間 = 距離 ÷ 目前引擎速度；換更快的引擎（核融合／反物質／曲速）可大幅縮短。</p>
+              </section>
+
+              <div className="space-y-3">
+                <section aria-label="任務行動" className="block-panel p-3">
+                  <h2 className="pixel-font text-lg font-bold">⛏ 任務行動</h2>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={state.phase !== "arrived" || state.currentId === "earth"}
+                      className="block-btn bg-[var(--gold)] px-4 py-2 text-black"
+                      onClick={() => run(async () => await api.mine({}))}
+                    >
+                      在{currentDest.name}採礦{currentDest.mineName ? `（${currentDest.mineName}）` : ""}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={simpleMut.isPending}
+                      className="block-btn bg-[var(--surface2)] px-4 py-2"
+                      onClick={() => run(async () => await api.scanPlanet({}))}
+                    >
+                      🔭 AI 掃描新行星
+                    </button>
+                    <button
+                      type="button"
+                      disabled={state.hull >= 100}
+                      className="block-btn bg-[var(--surface2)] px-4 py-2"
+                      onClick={() => run(async () => await api.repair({}))}
+                    >
+                      🔧 維修船體（零件 -{state.temporaryCrew.some((h) => h.heroId === "thor") ? "5，雷神協助 +30%" : "10"}）
+                    </button>
+                  </div>
+                  {state.discovered.length > 0 && (
+                    <div className="mt-3">
+                      <h3 className="pixel-font font-bold">已發現行星（{state.discovered.length}）</h3>
+                      <ul className="mt-1 space-y-1 text-sm">
+                        {state.discovered.map((p) => (
+                          <li key={p.id} className="flex gap-2">
+                            <span className="mt-1 inline-block h-3.5 w-3.5 shrink-0 border-2 border-black" style={{ background: p.color }} aria-hidden />
+                            <span>
+                              <strong>{p.name}</strong>（{p.type}，富含{p.resource}）— {p.desc}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </section>
+
+                <section aria-label="研發" className="block-panel p-3">
+                  <h2 className="pixel-font text-lg font-bold">🔬 船員研發（防禦・武器・引擎）</h2>
+                  <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {catalog.techs.map((t) => {
+                      const owned = state.tech.includes(t.id);
+                      const discount = heroFx?.researchDiscount ?? 0;
+                      const effCost = Object.fromEntries(
+                        Object.entries(t.cost).map(([k, v]) => [k, Math.max(1, Math.ceil(v * (1 - discount)))]),
+                      );
+                      const costText = Object.entries(effCost)
+                        .map(([k, v]) => `${ELEMENT_LABELS[k] ?? RESOURCE_LABELS[k] ?? k} ${v}`)
+                        .join("＋") + (discount > 0 ? "（黑豹 -25%）" : "");
+                      const affordable = Object.entries(effCost).every(
+                        ([k, v]) => (state.resources[k] ?? 0) + (state.elements[k] ?? 0) >= v,
+                      );
+                      return (
+                        <div key={t.id} className={`rounded border-2 p-2 ${owned ? "border-[var(--accent)] bg-[var(--surface2)]" : "border-[var(--border)]"}`}>
+                          <p className="text-sm font-bold">
+                            {t.name} {owned && <span className="text-[var(--accent)]">✓ 已完成</span>}
+                          </p>
+                          <p className="text-xs text-[var(--dim)]">{t.desc}</p>
+                          {!owned && (
+                            <>
+                              <p className="mt-1 text-xs">需要：{costText}</p>
+                              <button
+                                type="button"
+                                disabled={!affordable}
+                                aria-label={`研發${t.name}`}
+                                className="block-btn mt-1 bg-[var(--accent)] px-3 py-1 text-sm text-[var(--on-accent)]"
+                                onClick={() => run(async () => await api.research({ techId: t.id }))}
+                              >
+                                研發
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <p className="mt-2 text-xs text-[var(--dim)]">
+                    元素路線：月球氦-3 → 核融合引擎；黃帶區稀有金屬 → 裝甲與武器；歐特雲反物質 → 0.7c 反物質引擎（含時間膨脹）；奇異物質 → 曲速（科幻）。
+                  </p>
+                </section>
+              </div>
+            </div>
+
+            <ExplorationPanel state={state} catalog={catalog} nowMs={nowMs} />
+          </>
+        )}
+
+        {/* commit log: scrollable, week/month folding */}
+        <MissionLog commits={data.commits} />
+
+        {/* reset */}
+        {state.phase !== "prelaunch" && (
+          <section aria-label="重置任務" className="mt-3 rounded border-2 border-dashed border-[var(--red)] p-3">
+            {!confirmReset ? (
+              <button type="button" className="block-btn bg-[var(--surface2)] px-4 py-2 text-[var(--red)]" onClick={() => setConfirmReset(true)}>
+                重置任務（回到未出發）
+              </button>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="w-full text-sm font-bold text-[var(--red)]">確定要重置嗎？目前這條任務線的進度將被清除，回到台北發射前。</p>
+                <button
+                  type="button"
+                  className="block-btn bg-[var(--red)] px-4 py-2 text-white"
+                  onClick={() => {
+                    setConfirmReset(false);
+                    run(async () => await api.resetMission({ confirm: true }));
+                  }}
+                >
+                  確定重置
+                </button>
+                <button type="button" className="block-btn bg-[var(--surface2)] px-4 py-2" onClick={() => setConfirmReset(false)}>
+                  取消
+                </button>
+              </div>
+            )}
+          </section>
+        )}
+
+        <p className="mt-4 text-center text-xs text-[var(--dim)]">
+          單一任務線存在伺服器端：重開、換裝置都是同一進度，離線期間依真實時間與倍率繼續推進。目前全開放控制，開啟即可操控；遇到小行星等事件逾時未回應會自動繞過。探險數迴可付物資看答案，小行星遭遇還可能邀請復仇者英雄當臨時船員。物資危機可按 SOS 求救，地球救援船（速度依世界經濟）與基地物資艙競速抵達，換新飛船並帶來新船員或寵物；地球新聞每日傳送到火箭，外星事件可用雷射瞄準弱點。
+        </p>
+      </main>
+    </div>
+  );
+}

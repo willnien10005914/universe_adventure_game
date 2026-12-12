@@ -1,0 +1,110 @@
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+}
+
+/* A space game lives in the dark in both system modes: deep-space navy,
+   blocky panels, hard shadows — the Minecraft-like pixel console. */
+:root {
+  color-scheme: dark;
+  --bg: #070b1a;
+  --surface: #131c33;
+  --surface2: #1b2745;
+  --text: #e8eefc;
+  --dim: #93a4c8;
+  --border: #2c3d68;
+  --accent: #5fc94e;
+  --on-accent: #0a1a08;
+  --orange: #ff8a3c;
+  --gold: #f2c94c;
+  --red: #ff5252;
+  --radius: 4px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface2);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Noto Sans TC", system-ui, sans-serif;
+}
+
+.pixel-font {
+  font-family: ui-monospace, "Courier New", monospace;
+  letter-spacing: 0.02em;
+}
+
+.block-panel {
+  background: var(--surface);
+  border: 3px solid var(--border);
+  box-shadow: 0 4px 0 rgba(0, 0, 0, 0.45);
+  border-radius: 4px;
+}
+
+.block-btn {
+  border: 3px solid #000;
+  box-shadow: 0 4px 0 rgba(0, 0, 0, 0.55);
+  border-radius: 4px;
+  font-weight: 700;
+  transition: transform 0.05s ease, box-shadow 0.05s ease, filter 0.1s ease;
+}
+.block-btn:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.55);
+}
+.block-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.pixelated {
+  image-rendering: pixelated;
+}
+
+/* Rocket rise is positioned from JS timestamps (see App.tsx) so a frozen
+   CSS animation in the iOS WebView can't strand the overlay; only the
+   decorative flame/shake remain CSS-driven. */
+@keyframes flame-flicker {
+  0%, 100% { transform: scaleY(1); opacity: 1; }
+  50% { transform: scaleY(1.35); opacity: 0.8; }
+}
+@keyframes shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-3px); }
+  75% { transform: translateX(3px); }
+}
+@keyframes blink-dot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+.launch-flame { animation: flame-flicker 0.18s infinite; transform-origin: top center; }
+.launch-shake { animation: shake 0.12s infinite; }
+.blink { animation: blink-dot 1.2s infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .launch-flame, .launch-shake, .blink { animation: none; }
+}
+
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2.25rem;
+  }
+}
