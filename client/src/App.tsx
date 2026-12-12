@@ -400,12 +400,23 @@ function anchorUnit(layer: number, destId: string): { ux: number; uy: number } {
 }
 // Rocket position in unit space (multiples of the layer radius): docked at
 // its destination's anchor, or lerped anchor-to-anchor along the leg.
+function legPointUnit(
+  layer: number, fromId: string, toId: string, frac: number, lateral: number,
+): { ux: number; uy: number } {
+  const from = anchorUnit(layer, fromId);
+  const to = anchorUnit(layer, toId);
+  const dx = to.ux - from.ux;
+  const dy = to.uy - from.uy;
+  const len = Math.hypot(dx, dy) || 1;
+  // Perpendicular offset: joystick deviation left/right of planned route.
+  const px = (-dy / len) * lateral * 0.17;
+  const py = (dx / len) * lateral * 0.17;
+  return { ux: from.ux + dx * frac + px, uy: from.uy + dy * frac + py };
+}
 function rocketUnit(state: State, layer: number, traveledKm: number): { ux: number; uy: number } {
   if (state.leg) {
-    const from = anchorUnit(layer, state.leg.fromId);
-    const to = anchorUnit(layer, state.leg.toId);
     const f = Math.min(1, Math.max(0, traveledKm / state.leg.distanceKm));
-    return { ux: from.ux + (to.ux - from.ux) * f, uy: from.uy + (to.uy - from.uy) * f };
+    return legPointUnit(layer, state.leg.fromId, state.leg.toId, f, state.shipLateral ?? 0);
   }
   return anchorUnit(layer, state.phase === "prelaunch" ? "earth" : state.currentId);
 }
@@ -424,17 +435,41 @@ function UniverseMap(props: {
   onSelectRocket: () => void;
   onSelectDest: (id: string) => void;
   onClearSelection: () => void;
-  planetFocus: string | null; // catalog planet id zoomed inside the map
+  planetFocus: string | null; // explored body id zoomed inside the map
   setPlanetFocus: (id: string | null) => void;
+  readOnly?: boolean;
+  onDepart?: (id: string) => void;
 }) {
   const { state, catalog, layer, setLayer, traveledKm, selected, onSelectRocket, onSelectDest, onClearSelection, planetFocus, setPlanetFocus } = props;
+  const readOnly = props.readOnly ?? false;
+  const explored = state.exploredBodies ?? [];
+  const exploredIds = new Set(explored.map((b) => b.id));
+  const exploredNames = new Set(explored.map((b) => b.name));
+  const isExplored = (id?: string, name?: string) =>
+    (!!id && exploredIds.has(id)) || (!!name && exploredNames.has(name));
+  const [selectedPathId, setSelectedPathId] = useState<string | null>(null);
+  const [mapNotice, setMapNotice] = useState("");
+  const selectedPath = (state.flightPath ?? []).find((x) => x.id === selectedPathId) ?? null;
   const [planetZoom, setPlanetZoom] = useState(1);
   const [planetPan, setPlanetPan] = useState({ x: 0, y: 0 });
   const planetCanvasRef = useRef<HTMLCanvasElement>(null);
   const planetDrag = useRef<{ x: number; y: number } | null>(null);
-  const focusPlanet = planetFocus
+  const focusExplored = planetFocus ? explored.find((b) => b.id === planetFocus) ?? null : null;
+  const catalogFocus = planetFocus && isExplored(planetFocus)
     ? catalog.planets.find((pl) => pl.id === planetFocus) ?? null
     : null;
+  const focusPlanet = catalogFocus
+    ? { ...catalogFocus, style: focusExplored?.style }
+    : focusExplored
+      ? {
+          id: focusExplored.id, name: focusExplored.name,
+          diameterKm: focusExplored.diameterKm, color: focusExplored.color,
+          accent: focusExplored.accent, type: focusExplored.type,
+          ring: focusExplored.ring,
+          features: `${focusExplored.desc}${focusExplored.resource ? ` 富含${focusExplored.resource}。` : ""}`,
+          style: focusExplored.style,
+        }
+      : null;
   useEffect(() => {
     setPlanetZoom(1);
     setPlanetPan({ x: 0, y: 0 });
@@ -531,11 +566,41 @@ function UniverseMap(props: {
     ctx.font = "bold 12px 'Noto Sans TC', sans-serif";
     ctx.textAlign = "center";
     ctx.fillText(L.center, cx, cy + Math.max(10, baseR * 0.07) + 16);
-    hits.push({ id: layer === 0 ? "earth" : "sun", x: cx, y: cy, r: 40, planetId: layer === 0 ? "earth" : "sun" });
-    // bodies
+    if (layer === 0) hits.push({ id: "earth", x: cx, y: cy, r: 40, planetId: "earth" });
+    // bodies: unexplored planets/destinations are silhouettes with a
+    // question mark — no surface, ring, diameter, or resource details
+    // until arrived at, landed on, or scanned (then they join the list).
     for (const b of L.bodies) {
       const bx = cx + Math.cos(b.angle) * baseR * b.frac;
       const by = cy + Math.sin(b.angle) * baseR * b.frac;
+      const bodyDestId = BODY_DEST[b.name];
+      const bodyPlanetId = BODY_PLANET[b.name];
+      const bodyExplored = isExplored(bodyPlanetId ?? bodyDestId, b.name);
+      const hideDetail = (!!bodyPlanetId || !!bodyDestId) && !bodyExplored;
+      if (hideDetail) {
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = "rgba(147,164,200,0.85)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(bx, by, Math.max(9, b.size + 3), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+        ctx.fillStyle = "rgba(30,40,66,0.9)";
+        ctx.beginPath();
+        ctx.arc(bx, by, Math.max(8, b.size + 2), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#cfe0ff";
+        ctx.font = "bold 13px 'Noto Sans TC', sans-serif";
+        ctx.fillText("?", bx, by + 5);
+        ctx.font = "11px 'Noto Sans TC', sans-serif";
+        ctx.fillStyle = "#93a4c8";
+        ctx.fillText(`${b.name}・尚未探險`, bx, by + Math.max(9, b.size + 3) + 14);
+        if (bodyDestId || bodyPlanetId) {
+          hits.push({ id: bodyDestId ?? bodyPlanetId!, x: bx, y: by, r: 36, planetId: bodyPlanetId });
+        }
+        continue;
+      }
       // Proportional size: log-scaled real diameter (Moon 3px -> Jupiter
       // ~14px) so relative sizes are correct yet small bodies stay visible.
       const br = (b.diameterKm
@@ -577,7 +642,7 @@ function UniverseMap(props: {
       }
       ctx.fillStyle = "#dbe6ff";
       ctx.font = "11px 'Noto Sans TC', sans-serif";
-      ctx.fillText(b.diameterKm ? `${b.name} ${b.diameterKm.toLocaleString()}km` : b.name, bx, by + br + 14);
+      ctx.fillText(b.name, bx, by + br + 14);
       const destId = BODY_DEST[b.name];
       const planetId = BODY_PLANET[b.name];
       if (destId || planetId) {
@@ -604,18 +669,191 @@ function UniverseMap(props: {
       ctx.fillText("月球", m.x, m.y - 10);
       hits.push({ id: "moon", x: m.x, y: m.y, r: 36, planetId: "moon" });
     }
-    // discovered planets (inner layers)
+    // Explored custom bodies (scanned planets, landed asteroids/small
+    // planets, passed black holes) on the inner layers, in their
+    // revealed style colors. Unexplored ones never appear here.
     if (layer <= 2) {
-      state.discovered.slice(0, 8).forEach((p, i) => {
-        const ang = 0.8 + i * 0.75;
-        const frac = 0.45 + (i % 4) * 0.13;
-        const bx = cx + Math.cos(ang) * baseR * frac;
-        const by = cy + Math.sin(ang) * baseR * frac;
-        pixelCircle(ctx, bx, by, 5, p.color);
-        ctx.fillStyle = "#bff0c8";
-        ctx.font = "10px 'Noto Sans TC', sans-serif";
-        ctx.fillText(p.name, bx, by + 16);
-      });
+      explored
+        .filter((b) => !catalog.planets.some((pl) => pl.id === b.id) && !catalog.destinations.some((d) => d.id === b.id))
+        .slice(0, 10)
+        .forEach((b, i) => {
+          const ang = 0.8 + i * 0.75;
+          const frac = 0.45 + (i % 4) * 0.13;
+          const bx = cx + Math.cos(ang) * baseR * frac;
+          const by = cy + Math.sin(ang) * baseR * frac;
+          if (b.style === "blackhole") {
+            ctx.save();
+            ctx.translate(bx, by);
+            ctx.scale(1, 0.36);
+            ctx.beginPath();
+            ctx.strokeStyle = "rgba(255,150,60,0.95)";
+            ctx.lineWidth = 4;
+            ctx.arc(0, 0, 15, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+            ctx.fillStyle = "#000";
+            ctx.beginPath();
+            ctx.arc(bx, by, 8, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            pixelCircle(ctx, bx, by, 7, b.color);
+            if (b.style === "gas") {
+              ctx.save();
+              ctx.translate(bx, by);
+              ctx.scale(1, 0.34);
+              ctx.beginPath();
+              ctx.strokeStyle = "rgba(232,210,154,0.9)";
+              ctx.lineWidth = 3;
+              ctx.arc(0, 0, 13, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.restore();
+            }
+          }
+          ctx.fillStyle = "#bff0c8";
+          ctx.font = "10px 'Noto Sans TC', sans-serif";
+          ctx.fillText(b.name, bx, by + (i % 2 === 0 ? 20 : -14));
+          hits.push({ id: b.id, x: bx, y: by, r: 34, planetId: b.id });
+        });
+    }
+    // ---- flight path: planned route (dashed), actual flown path
+    // (solid green), deviation segments (orange). Markers are clickable.
+    const pathPoints = [...(state.flightPath ?? [])].sort(
+      (a, b) => (a.at ?? 0) - (b.at ?? 0),
+    );
+    const plannedLegs = new Map<string, { from: string; to: string }>();
+    for (const pt of pathPoints) {
+      if (pt.legFrom !== pt.legTo) plannedLegs.set(`${pt.legFrom}->${pt.legTo}`, { from: pt.legFrom, to: pt.legTo });
+    }
+    if (state.leg) plannedLegs.set(`${state.leg.fromId}->${state.leg.toId}`, { from: state.leg.fromId, to: state.leg.toId });
+    for (const leg of plannedLegs.values()) {
+      const a = px(anchorUnit(layer, leg.from));
+      const b = px(anchorUnit(layer, leg.to));
+      ctx.strokeStyle = "rgba(160,190,255,0.55)";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([7, 7]);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    const actualPts = pathPoints.map((pt) => ({
+      pt,
+      xy: px(legPointUnit(layer, pt.legFrom, pt.legTo, pt.frac, pt.lateral)),
+    }));
+    // Append the rocket's current position so the actual path ends there.
+    const rocketNow = px(rocketUnit(state, layer, traveledKm));
+    for (let i = 1; i < actualPts.length; i++) {
+      const prev = actualPts[i - 1]!;
+      const cur = actualPts[i]!;
+      ctx.strokeStyle = cur.pt.segment === "deviation" ? "#ff8a3c" : "#5fc94e";
+      ctx.lineWidth = cur.pt.segment === "deviation" ? 4 : 3;
+      ctx.beginPath();
+      ctx.moveTo(prev.xy.x, prev.xy.y);
+      ctx.lineTo(cur.xy.x, cur.xy.y);
+      ctx.stroke();
+    }
+    if (actualPts.length > 0 && state.leg) {
+      const last = actualPts[actualPts.length - 1]!;
+      ctx.strokeStyle = Math.abs(state.shipLateral ?? 0) > 0.05 ? "#ff8a3c" : "#5fc94e";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(last.xy.x, last.xy.y);
+      ctx.lineTo(rocketNow.x, rocketNow.y);
+      ctx.stroke();
+    }
+    const markerIcon: Record<string, string> = {
+      depart: "🚀", waypoint: "•", deviation: "🕹", treasure: "🎁", event: "⚠",
+      arrival: "🏁", rescue: "🆘", hero: "🦸", blackhole: "🕳", exploration: "🪨",
+    };
+    for (const { pt, xy } of actualPts) {
+      ctx.fillStyle = selectedPathId === pt.id ? "#f2c94c" : pt.segment === "deviation" ? "#ff8a3c" : "#bff0c8";
+      ctx.beginPath();
+      ctx.arc(xy.x, xy.y, selectedPathId === pt.id ? 7 : 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#000";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.font = "11px 'Noto Sans TC', sans-serif";
+      ctx.fillText(markerIcon[pt.kind] ?? "•", xy.x, xy.y - 10);
+      hits.push({ id: `path:${pt.id}`, x: xy.x, y: xy.y, r: 26 });
+    }
+    // Treasure points ahead on the current leg (deviate to collect).
+    for (const treasure of state.treasures ?? []) {
+      if (treasure.status !== "available" || !state.leg) continue;
+      if (treasure.legFrom !== state.leg.fromId || treasure.legTo !== state.leg.toId) continue;
+      const tp = px(legPointUnit(layer, treasure.legFrom, treasure.legTo, treasure.frac, treasure.lateral));
+      ctx.save();
+      ctx.translate(tp.x, tp.y);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = "#f2c94c";
+      ctx.fillRect(-8, -8, 16, 16);
+      ctx.strokeStyle = "#000";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-8, -8, 16, 16);
+      ctx.restore();
+      ctx.font = "bold 11px 'Noto Sans TC', sans-serif";
+      ctx.fillStyle = "#ffe9a8";
+      ctx.fillText(`${treasure.icon}寶物`, tp.x, tp.y - 16);
+      hits.push({ id: `treasure:${treasure.id}`, x: tp.x, y: tp.y, r: 32 });
+    }
+    // Pending encounter beside the rocket: black hole with accretion
+    // disk + distortion, or an unexplored planet silhouette.
+    if (state.pendingEvent?.kind === "blackhole" || state.pendingEvent?.kind === "planet") {
+      const rp0 = px(rocketUnit(state, layer, traveledKm));
+      const bx = rp0.x + 92;
+      const by = rp0.y - 64;
+      if (state.pendingEvent.kind === "blackhole") {
+        ctx.save();
+        ctx.translate(bx, by);
+        ctx.scale(1, 0.34);
+        for (let i = 0; i < 4; i++) {
+          ctx.beginPath();
+          ctx.strokeStyle = `rgba(255,${160 - i * 22},60,${0.95 - i * 0.18})`;
+          ctx.lineWidth = 6 - i;
+          ctx.arc(0, 0, 30 + i * 11, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+        ctx.fillStyle = "#000";
+        ctx.beginPath();
+        ctx.arc(bx, by, 24, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.strokeStyle = "rgba(255,220,170,0.95)";
+        ctx.lineWidth = 2.5;
+        ctx.arc(bx, by, 25, 0, Math.PI * 2);
+        ctx.stroke();
+        for (let i = 0; i < 2; i++) {
+          ctx.beginPath();
+          ctx.strokeStyle = `rgba(180,210,255,${0.55 - i * 0.2})`;
+          ctx.lineWidth = 2;
+          ctx.arc(bx, by, 58 + i * 18, Math.PI * 0.2, Math.PI * 0.9);
+          ctx.stroke();
+        }
+        ctx.fillStyle = "#ffb03c";
+        ctx.font = "bold 12px 'Noto Sans TC', sans-serif";
+        ctx.fillText(`🕳 ${state.pendingEvent.bodyName ?? "黑洞"}・引力警告`, bx, by + 52);
+      } else {
+        ctx.save();
+        ctx.setLineDash([5, 5]);
+        ctx.strokeStyle = "rgba(207,224,255,0.9)";
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(bx, by, 26, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+        ctx.fillStyle = "rgba(30,40,66,0.92)";
+        ctx.beginPath();
+        ctx.arc(bx, by, 24, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#cfe0ff";
+        ctx.font = "bold 22px 'Noto Sans TC', sans-serif";
+        ctx.fillText("?", bx, by + 8);
+        ctx.font = "bold 11px 'Noto Sans TC', sans-serif";
+        ctx.fillStyle = "#93a4c8";
+        ctx.fillText(`${state.pendingEvent.bodyName ?? "未登錄行星"}・尚未探險`, bx, by + 44);
+      }
     }
     // route: from the leg's origin anchor to its destination anchor
     if (state.leg) {
@@ -629,12 +867,23 @@ function UniverseMap(props: {
       ctx.lineTo(b.x, b.y);
       ctx.stroke();
       ctx.setLineDash([]);
-      // destination marker + label
+      // destination marker + label (silhouette until explored)
       const dest = destOf(state.leg.toId);
-      pixelCircle(ctx, b.x, b.y, 6, dest?.color ?? "#ffd23c");
+      const destExplored = isExplored(state.leg.toId, dest?.name);
+      if (destExplored) {
+        pixelCircle(ctx, b.x, b.y, 6, dest?.color ?? "#ffd23c");
+      } else {
+        ctx.fillStyle = "rgba(30,40,66,0.92)";
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, 9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#cfe0ff";
+        ctx.font = "bold 12px 'Noto Sans TC', sans-serif";
+        ctx.fillText("?", b.x, b.y + 4);
+      }
       ctx.fillStyle = "#ffe9a8";
       ctx.font = "bold 11px 'Noto Sans TC', sans-serif";
-      ctx.fillText(`目的地：${dest?.name ?? ""}`, b.x, b.y - 14);
+      ctx.fillText(`${dest?.name ?? ""}${destExplored ? "" : "・尚未探險"}`, b.x, b.y - 16);
       hits.push({ id: state.leg.toId, x: b.x, y: b.y, r: 36 });
     }
     // selected destination ring
@@ -663,7 +912,7 @@ function UniverseMap(props: {
       ctx.closePath(); ctx.fillStyle = "#ff8a3c"; ctx.fill();
       ctx.fillStyle = "#ffe9a8";
       ctx.font = "bold 10px 'Noto Sans TC', sans-serif";
-      ctx.fillText(`🏠 ${base.name}`, bx2, by2 + 18);
+      ctx.fillText("🏠 基地", bx2, by2 + 18);
     }
     // rescue / supply-pod landmarks racing toward the rocket (ETA label)
     for (const m of state.supplyMissions) {
@@ -719,7 +968,7 @@ function UniverseMap(props: {
       state.phase === "prelaunch"
         ? "🚀 火箭・台北待命"
         : state.leg
-          ? "🚀 我們的火箭"
+          ? "🚀 火箭"
           : state.currentId === "earth"
             ? "🚀 火箭・地球軌道"
             : `🚀 火箭・停靠${destOf(state.currentId)?.name ?? ""}`;
@@ -731,7 +980,7 @@ function UniverseMap(props: {
     ctx.fillText(rocketLabel, rx, ry - 33);
     hits.push({ id: "rocket", x: rx, y: ry, r: 52 });
     hitTargets.current = hits;
-  }, [size, view, layer, state, traveledKm, selected, catalog]);
+  }, [size, view, layer, state, traveledKm, selected, catalog, selectedPathId]);
 
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     (e.target as HTMLCanvasElement).setPointerCapture(e.pointerId);
@@ -778,13 +1027,24 @@ function UniverseMap(props: {
         const hit = sorted.find((t) => Math.hypot(x - t.x, y - t.y) <= t.r);
         if (!hit) onClearSelection();
         else if (hit.id === "rocket") onSelectRocket();
-        else {
-          // Clicking a planet selects its destination (when it is one)
-          // and zooms into its surface right here in the map.
-          if (BODY_DEST[Object.keys(BODY_DEST).find((k) => BODY_DEST[k] === hit.id) ?? ""]) {
-            onSelectDest(hit.id);
+        else if (hit.id.startsWith("path:")) {
+          setSelectedPathId(hit.id.slice(5));
+          setMapNotice("");
+        } else if (hit.id.startsWith("treasure:")) {
+          const treasure = (state.treasures ?? []).find((x) => `treasure:${x.id}` === hit.id);
+          setMapNotice(treasure
+            ? `🎁 寶物點：${treasure.icon}${treasure.name}在航線${treasure.lateral < 0 ? "左" : "右"}側、航程約 ${Math.round(treasure.frac * 100)}% 處。到座艙用搖桿往${treasure.lateral < 0 ? "左" : "右"}偏航靠近，經過時自動取得（耗少量燃料）。`
+            : "");
+        } else {
+          const isDest = catalog.destinations.some((d) => d.id === hit.id);
+          if (isDest) onSelectDest(hit.id);
+          if (hit.planetId && isExplored(hit.planetId)) {
+            setPlanetFocus(hit.planetId);
+            setMapNotice("");
+          } else if (hit.planetId) {
+            const name = catalog.planets.find((pl) => pl.id === hit.planetId)?.name ?? "這顆星球";
+            setMapNotice(`❓ ${name}尚未探險：地圖只顯示剪影與位置，抵達、降落探險或掃描發現後才會加入已探險清單並揭曉地表細節。${isDest ? "仍可設為航向目標。" : ""}`);
           }
-          if (hit.planetId) setPlanetFocus(hit.planetId);
         }
       }
     }
@@ -807,55 +1067,140 @@ function UniverseMap(props: {
 
   const L = LAYERS[layer] ?? LAYERS[0]!;
 
-  // True linear diameter comparison, merged into the map panel: clicking
-  // any planet zooms into its procedural blocky surface in this same
-  // panel. (Sun excluded from the strip: 109x Earth; chip below instead.)
+  // Explored list (integrated into the map): only bodies already
+  // arrived at / landed on / scanned / passed appear here with details.
+  // Unexplored planets stay silhouettes on the map above.
   const earthPlanet = catalog.planets.find((pl) => pl.id === "earth");
+  const styleName = (id: string) => catalog.planetStyles.find((s) => s.id === id)?.name ?? id;
   const planetStrip = (
-    <div className="mt-2 rounded border-2 border-[var(--border)] bg-[var(--bg)] px-2 py-2" aria-label="星球直徑真實比例對照（點星球放大）">
-      <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
-        {catalog.planets.filter((pl) => pl.id !== "sun").map((pl) => {
-          const px = Math.max(5, (pl.diameterKm / 139820) * 88);
-          const active = planetFocus === pl.id;
-          return (
-            <button
-              key={pl.id}
-              type="button"
-              aria-label={`比例對照放大${pl.name}，直徑 ${pl.diameterKm.toLocaleString()} 公里`}
-              aria-pressed={active}
-              className="flex flex-col items-center gap-1"
-              onClick={() => setPlanetFocus(active ? null : pl.id)}
-            >
-              <span
-                className="block rounded-full border-2"
-                style={{
-                  width: px, height: px, background: pl.color,
-                  borderColor: active ? "var(--gold)" : "#000",
-                  boxShadow: pl.id === "saturn" ? "0 0 0 5px rgba(232,210,154,0.45)" : undefined,
-                }}
-                aria-hidden
-              />
-              <span className={`text-[11px] ${active ? "font-bold text-[var(--gold)]" : "text-[var(--dim)]"}`}>
-                {pl.name}
-              </span>
-              <span className="pixel-font text-[10px] text-[var(--dim)]">{pl.diameterKm.toLocaleString()} km</span>
-            </button>
-          );
-        })}
-        <button
-          type="button"
-          aria-label="放大太陽，直徑 1,392,700 公里"
-          aria-pressed={planetFocus === "sun"}
-          className={`block-btn px-2.5 py-1 text-sm ${planetFocus === "sun" ? "bg-[var(--gold)] text-black" : "bg-[var(--surface2)]"}`}
-          onClick={() => setPlanetFocus(planetFocus === "sun" ? null : "sun")}
-        >
-          ☀ 太陽 1,392,700 km
-        </button>
+    <div className="mt-2 rounded border-2 border-[var(--border)] bg-[var(--bg)] px-2 py-2" aria-label="已探險清單">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h3 className="pixel-font font-bold">🧭 已探險清單（{explored.length}）</h3>
+        <span className="text-[11px] text-[var(--dim)]">
+          未探險的星球在地圖上只顯示剪影與「？」，抵達、降落探險或掃描發現後才加入清單並揭曉風格與地表；未探險目標仍可航向。
+        </span>
       </div>
-      <p className="mt-1 text-[11px] text-[var(--dim)]">
-        星球真實直徑線性比例（木星約地球 11 倍寬；太陽約 109 倍，放不進對照條；月球、水星等小天體有最小顯示尺寸，實際比例以標示直徑為準）。點地圖上的星球或這裡的星球，
-        就在地圖內連續放大看方塊地表細節；土星光環、木星大紅斑、天王／海王淡環都在。
-      </p>
+      {explored.length === 0 ? (
+        <p className="mt-1 text-sm text-[var(--dim)]">尚未探險任何天體。地球是任務起點，發射後會出現在清單上。</p>
+      ) : (
+        <ul className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {explored.map((b) => {
+            const active = planetFocus === b.id;
+            const isDest = catalog.destinations.some((d) => d.id === b.id);
+            return (
+              <li key={b.id} className={`rounded border-2 p-2 ${active ? "border-[var(--gold)] bg-[var(--surface2)]" : "border-[var(--border)]"}`}>
+                <div className="flex items-start gap-2">
+                  <span
+                    className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-2 border-black text-base"
+                    style={{ background: b.style === "blackhole" ? "#000" : b.color, boxShadow: b.ring.includes("環") || b.ring.includes("吸積") ? "0 0 0 4px rgba(232,210,154,0.4)" : undefined }}
+                    aria-hidden
+                  >
+                    {b.style === "blackhole" ? "🕳" : b.kind === "asteroid" ? "☄️" : "🪐"}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-bold">
+                      {b.name}
+                      <span className="ml-2 text-xs font-normal text-[var(--gold)]">{styleName(b.style)}・{b.type}</span>
+                    </p>
+                    <p className="text-xs text-[var(--dim)]">
+                      {b.diameterKm > 0 ? `直徑 ${b.diameterKm.toLocaleString()} km・` : ""}{b.ring}
+                      {b.resource ? `・富含${b.resource}` : ""}・{b.source}
+                      {b.exploredAt ? `・${fmtDateTime(b.exploredAt)}` : ""}
+                    </p>
+                    <p className="mt-0.5 text-xs">{b.desc}</p>
+                    {b.note && <p className="mt-0.5 text-[11px] text-[var(--dim)]">紀錄：{b.note}</p>}
+                    <div className="mt-1.5 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        aria-label={`查看${b.name}細節`}
+                        aria-pressed={active}
+                        className={`block-btn px-2.5 py-1 text-xs ${active ? "bg-[var(--gold)] text-black" : "bg-[var(--surface2)]"}`}
+                        onClick={() => setPlanetFocus(active ? null : b.id)}
+                      >
+                        🔍 查看細節／放大地表
+                      </button>
+                      {isDest && (
+                        <button
+                          type="button"
+                          aria-label={`選取${b.name}為航向目標`}
+                          className="block-btn bg-[var(--surface2)] px-2.5 py-1 text-xs"
+                          onClick={() => onSelectDest(b.id)}
+                        >
+                          ◎ 選為航向目標
+                        </button>
+                      )}
+                      {isDest && !readOnly && props.onDepart && (
+                        <button
+                          type="button"
+                          aria-label={`航向${b.name}`}
+                          disabled={state.phase !== "arrived" || state.currentId === b.id}
+                          className="block-btn bg-[var(--accent)] px-2.5 py-1 text-xs text-[var(--on-accent)]"
+                          onClick={() => props.onDepart?.(b.id)}
+                        >
+                          航向{b.name}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {explored.some((b) => b.diameterKm > 0) && (
+        <div className="mt-2 border-t border-[var(--border)] pt-2" aria-label="已探險天體直徑比例對照">
+          <p className="text-[11px] text-[var(--dim)]">已探險天體直徑線性比例（只呈現探險過的；小天體有最小顯示尺寸）：</p>
+          <div className="mt-1 flex flex-wrap items-end gap-x-3 gap-y-2">
+            {explored.filter((b) => b.diameterKm > 0).map((b) => {
+              const px = Math.max(5, Math.min(88, (b.diameterKm / 139820) * 88));
+              return (
+                <button
+                  key={b.id}
+                  type="button"
+                  aria-label={`比例對照放大${b.name}，直徑 ${b.diameterKm.toLocaleString()} 公里`}
+                  className="flex flex-col items-center gap-1"
+                  onClick={() => setPlanetFocus(b.id)}
+                >
+                  <span className="block rounded-full border-2 border-black" style={{ width: px, height: px, background: b.color }} aria-hidden />
+                  <span className="text-[11px] text-[var(--dim)]">{b.name}</span>
+                  <span className="pixel-font text-[10px] text-[var(--dim)]">{b.diameterKm.toLocaleString()} km</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      <div className="mt-2 border-t border-[var(--border)] pt-2 text-[11px] text-[var(--dim)]" aria-label="飛行路徑圖例">
+        <span className="font-bold text-[var(--text)]">飛行路徑：</span>
+        <span className="ml-1 text-[#a0beff]">- - 原定航線</span>
+        <span className="ml-2 text-[var(--accent)]">— 實際路徑</span>
+        <span className="ml-2 text-[var(--orange)]">— 偏航段</span>
+        <span className="ml-2">🎁 寶物點（座艙搖桿偏航取得）</span>
+        <span className="ml-2">點路徑標記（探險／寶物／黑洞／求救／英雄）看紀錄與偏航原因。</span>
+        {(state.deviationCount ?? 0) > 0 && <span className="ml-2">已偏航 {state.deviationCount} 次</span>}
+        {(state.treasureCollectedCount ?? 0) > 0 && <span className="ml-2">已取得寶物 {state.treasureCollectedCount} 件</span>}
+      </div>
+      {mapNotice && (
+        <p className="mt-2 rounded border-2 border-[var(--gold)] bg-[var(--surface2)] px-3 py-2 text-sm font-bold" role="status">
+          {mapNotice}
+        </p>
+      )}
+      {selectedPath && (
+        <div className="mt-2 rounded border-2 border-[var(--gold)] bg-[var(--surface2)] px-3 py-2 text-sm" role="status" aria-label="飛行路徑標記紀錄">
+          <p className="font-bold">
+            {selectedPath.label}
+            {selectedPath.at ? <span className="ml-2 text-xs font-normal text-[var(--dim)]">{fmtDateTime(selectedPath.at)}</span> : null}
+            <span className="ml-2 text-xs font-normal text-[var(--gold)]">
+              {selectedPath.segment === "deviation" ? "偏航段" : selectedPath.segment === "planned" ? "原定航線" : "實際路徑"}
+            </span>
+          </p>
+          <p className="mt-0.5">{selectedPath.detail}</p>
+          <button type="button" className="block-btn mt-1 bg-[var(--bg)] px-2.5 py-1 text-xs" onClick={() => setSelectedPathId(null)}>
+            關閉紀錄
+          </button>
+        </div>
+      )}
     </div>
   );
 
@@ -896,7 +1241,7 @@ function UniverseMap(props: {
           />
           <div className="pointer-events-none absolute left-2 top-2 rounded bg-black/60 px-2 py-1 text-xs">
             <span className="pixel-font font-bold text-[var(--gold)]">
-              🪐 {focusPlanet.name}・直徑 {focusPlanet.diameterKm.toLocaleString()} km
+              {focusExplored?.style === "blackhole" ? "🕳" : "🪐"} {focusPlanet.name}{focusPlanet.diameterKm > 0 ? `・直徑 ${focusPlanet.diameterKm.toLocaleString()} km` : ""}
             </span>
             <span className="ml-2 text-[var(--dim)]">
               地球的 {ratio >= 1 ? `${ratio.toFixed(1)} 倍` : `${ratio.toFixed(2)} 倍`}・{focusPlanet.type}・{focusPlanet.ring}
@@ -912,6 +1257,24 @@ function UniverseMap(props: {
             ← 回宇宙地圖
           </button>
           <span className="text-sm text-[var(--dim)]">{focusPlanet.features}</span>
+          {focusExplored && (
+            <span className="text-xs text-[var(--dim)]">
+              {styleName(focusExplored.style)}・{focusExplored.source}
+              {focusExplored.exploredAt ? `・${fmtDateTime(focusExplored.exploredAt)}` : ""}
+              {focusExplored.note ? `・紀錄：${focusExplored.note}` : ""}
+            </span>
+          )}
+          {focusExplored && catalog.destinations.some((d) => d.id === focusExplored.id) && !readOnly && props.onDepart && (
+            <button
+              type="button"
+              aria-label={`航向${focusExplored.name}`}
+              disabled={state.phase !== "arrived" || state.currentId === focusExplored.id}
+              className="block-btn bg-[var(--accent)] px-3 py-1.5 text-sm text-[var(--on-accent)]"
+              onClick={() => props.onDepart?.(focusExplored.id)}
+            >
+              航向{focusExplored.name}
+            </button>
+          )}
         </div>
         <div className="mt-1 flex items-center gap-2">
           <button
@@ -961,7 +1324,7 @@ function UniverseMap(props: {
         />
         <div className="pointer-events-none absolute left-2 top-2 rounded bg-black/60 px-2 py-1 text-xs">
           <span className="pixel-font font-bold text-[var(--gold)]">第 {layer + 1}/9 層・{L.name}</span>
-          <span className="ml-2 text-[var(--dim)]">尺度 {L.scale}（距離對數尺度；星球大小依真實直徑對數比例，標示 km）</span>
+          <span className="ml-2 text-[var(--dim)]">尺度 {L.scale}・整合地圖：飛行路徑＋已探險清單，未探險星球只顯示剪影</span>
         </div>
         {follow && (
           <div className="pointer-events-none absolute bottom-2 right-2 rounded bg-black/60 px-2 py-1 text-xs font-bold text-[var(--accent)]">
@@ -987,7 +1350,7 @@ function UniverseMap(props: {
         <button type="button" className="block-btn bg-[var(--surface2)] px-3 py-1.5 text-sm" onClick={onSelectRocket}>
           🚀 選取火箭
         </button>
-        <span className="self-center text-xs text-[var(--dim)]">點火箭選取查看；點星球直接在地圖內放大看地表</span>
+        <span className="self-center text-xs text-[var(--dim)]">點火箭選取；已探險星球點開看地表，未探險只有剪影；點路徑標記回顧旅行</span>
       </div>
       <div className="mt-2 flex items-center gap-2">
         <button
@@ -1335,6 +1698,9 @@ export function App() {
           ? "地球軌道（台北上空）"
           : `停靠${currentDest.name}`;
   const selectedDest = selected && selected !== "rocket" ? destOf(selected) : null;
+  const exploredIds = new Set((state.exploredBodies ?? []).map((b) => b.id));
+  const destExplored = (id: string) => exploredIds.has(id);
+  const departTo = (id: string) => run(async () => await api.depart({ destinationId: id }));
   const eventSecondsLeft = state.pendingEvent?.deadlineAt
     ? Math.max(0, Math.ceil((state.pendingEvent.deadlineAt - nowMs) / 1000))
     : null;
@@ -1523,6 +1889,16 @@ export function App() {
               目前位置：<strong>{positionLabel}</strong>
             </section>
           )}
+          <section aria-label="宇宙地圖與飛行路徑（唯讀）" className="block-panel mt-3 p-2 sm:p-3">
+            <UniverseMap
+              state={state} catalog={catalog} layer={layer} setLayer={setLayerChoice}
+              traveledKm={traveledKm} selected={selected}
+              onSelectRocket={selectRocket} onSelectDest={(id) => setSelected(id)}
+              onClearSelection={() => setSelected(null)}
+              planetFocus={planetFocus} setPlanetFocus={setPlanetFocus} readOnly
+            />
+            <p className="mt-1 text-xs text-[var(--dim)]">觀看模式可看飛行路徑、已探險清單與寶物點，但不能操作搖桿或航向。</p>
+          </section>
           <section aria-label="船員與船體" className="block-panel mt-3 p-3">
             <h2 className="pixel-font font-bold">🛸 船員與船體</h2>
             <p className="mt-1 text-sm text-[var(--dim)]">
@@ -1713,6 +2089,7 @@ export function App() {
             onClearSelection={() => setSelected(null)}
             planetFocus={planetFocus}
             setPlanetFocus={setPlanetFocus}
+            onDepart={departTo}
           />
           {selected === "rocket" && (
             <div className="mt-3 rounded border-[3px] border-[var(--gold)] bg-[var(--surface2)] p-3" role="status" aria-label="火箭狀態面板">
@@ -1766,16 +2143,26 @@ export function App() {
           {selectedDest && (
             <div className="mt-3 rounded border-[3px] border-[var(--gold)] bg-[var(--surface2)] p-3" role="status" aria-label={`${selectedDest.name}資訊面板`}>
               <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-block h-4 w-4 border-2 border-black" style={{ background: selectedDest.color }} aria-hidden />
-                <h2 className="pixel-font text-base font-bold text-[var(--gold)]">{selectedDest.name}（已選取）</h2>
+                <span className="inline-flex h-5 w-5 items-center justify-center rounded-full border-2 border-black text-xs" style={{ background: destExplored(selectedDest.id) ? selectedDest.color : "#1e2842" }} aria-hidden>
+                  {destExplored(selectedDest.id) ? "" : "?"}
+                </span>
+                <h2 className="pixel-font text-base font-bold text-[var(--gold)]">
+                  {selectedDest.name}（已選取{destExplored(selectedDest.id) ? "・已探險" : "・尚未探險"}）
+                </h2>
                 <button type="button" className="block-btn ml-auto bg-[var(--bg)] px-2.5 py-1 text-xs" onClick={() => setSelected(null)}>
                   關閉選取
                 </button>
               </div>
               <p className="mt-1 text-sm text-[var(--dim)]">
-                {selectedDest.desc}
-                {selectedDest.mineName && ` 可採：${selectedDest.mineName}。`}
-                {selectedDest.diameterKm > 0 ? ` 直徑 ${selectedDest.diameterKm.toLocaleString()} km・${selectedDest.bodyType}・${selectedDest.ring}。` : ` ${selectedDest.bodyType}・${selectedDest.ring}。`}
+                {destExplored(selectedDest.id) ? (
+                  <>
+                    {selectedDest.desc}
+                    {selectedDest.mineName && ` 可採：${selectedDest.mineName}。`}
+                    {selectedDest.diameterKm > 0 ? ` 直徑 ${selectedDest.diameterKm.toLocaleString()} km・${selectedDest.bodyType}・${selectedDest.ring}。` : ` ${selectedDest.bodyType}・${selectedDest.ring}。`}
+                  </>
+                ) : (
+                  "尚未探險：地圖只顯示剪影與位置，風格、地表、直徑與資源細節未解鎖。仍可設為航向目標，抵達後自動加入已探險清單。"
+                )}
               </p>
               <p className="pixel-font mt-1 text-sm">
                 距目前位置 {fmtKm(Math.max(Math.abs(selectedDest.distFromEarthKm - currentDistKm), 0))}
@@ -1791,7 +2178,7 @@ export function App() {
                 >
                   航向{selectedDest.name}
                 </button>
-                {["earth", "moon", "mars", "jupiter", "saturn"].includes(selectedDest.id) && (
+                {destExplored(selectedDest.id) && ["earth", "moon", "mars", "jupiter", "saturn"].includes(selectedDest.id) && (
                   <button
                     type="button"
                     aria-label={`在地圖內放大查看${selectedDest.name}細節`}
@@ -1862,8 +2249,16 @@ export function App() {
         {/* pending event */}
         {state.pendingEvent && (
           <section aria-label="航行事件" className="block-panel mt-3 border-[var(--red)] p-3">
-            <h2 className="pixel-font text-lg font-bold text-[var(--red)]">⚠ {state.pendingEvent.title}</h2>
+            <h2 className="pixel-font text-lg font-bold text-[var(--red)]">
+              {state.pendingEvent.kind === "blackhole" ? "🕳" : "⚠"} {state.pendingEvent.title}
+              {state.pendingEvent.bodyName ? `・${state.pendingEvent.bodyName}` : ""}
+            </h2>
             <p className="mt-1 text-sm">{state.pendingEvent.desc}</p>
+            {state.pendingEvent.kind === "blackhole" && (
+              <p className="mt-1 text-sm font-bold text-[var(--orange)]">
+                黑洞就在航線旁邊（地圖上可見吸積盤與引力扭曲）：繞行最安全、加速逃離燒燃料、靠近觀測有機會借引力彈弓加速並採集奇異物質，但靠太近會傷船體。逾時自動繞過，不卡航行。
+              </p>
+            )}
             <p className="mt-1 text-sm font-bold text-[var(--gold)]" role="timer" aria-label="事件回應倒數">
               {eventSecondsLeft !== null
                 ? eventSecondsLeft > 0
@@ -1889,14 +2284,21 @@ export function App() {
             )}
             <div className="mt-3 flex flex-wrap gap-2">
               <button type="button" disabled={false} className="block-btn bg-[var(--surface2)] px-4 py-2" onClick={() => run(async () => await api.resolveEvent({ choice: "detour" }))}>
-                繞行（燃料 -30）
+                {state.pendingEvent.kind === "blackhole" ? "繞行避開黑洞（燃料 -30）" : "繞行（燃料 -30）"}
               </button>
-              <button type="button" disabled={false} className="block-btn bg-[var(--red)] px-4 py-2 text-white" onClick={() => run(async () => await api.resolveEvent({ choice: "fight" }))}>
-                迎戰（雷射／飛彈）
-              </button>
+              {state.pendingEvent.kind !== "blackhole" && (
+                <button type="button" disabled={false} className="block-btn bg-[var(--red)] px-4 py-2 text-white" onClick={() => run(async () => await api.resolveEvent({ choice: "fight" }))}>
+                  迎戰（雷射／氣功波／飛彈）
+                </button>
+              )}
               <button type="button" disabled={false} className="block-btn bg-[var(--orange)] px-4 py-2 text-black" onClick={() => run(async () => await api.resolveEvent({ choice: "flee" }))}>
-                全速逃離（燃料 -50）
+                {state.pendingEvent.kind === "blackhole" ? "加速逃離黑洞（燃料 -50）" : "全速逃離（燃料 -50）"}
               </button>
+              {state.pendingEvent.kind === "blackhole" && (
+                <button type="button" className="block-btn bg-[var(--gold)] px-4 py-2 text-black" onClick={() => run(async () => await api.resolveEvent({ choice: "approach" }))}>
+                  🕳 靠近觀測（燃料 -15・引力彈弓機會／傷船體風險）
+                </button>
+              )}
               {(state.pendingEvent.kind === "aliens" || state.pendingEvent.kind === "alienCreature") && (
                 <button type="button" className="block-btn bg-[var(--gold)] px-4 py-2 text-black" onClick={() => run(async () => await api.resolveEvent({ choice: "pay" }))}>
                   付物資引開（食物 30・水 30）
@@ -1904,7 +2306,7 @@ export function App() {
               )}
               {state.pendingEvent.kind === "planet" && (
                 <button type="button" disabled={false} className="block-btn bg-[var(--accent)] px-4 py-2 text-[var(--on-accent)]" onClick={() => run(async () => await api.resolveEvent({ choice: "dock" }))}>
-                  停靠補給
+                  停靠探險（揭曉風格並加入已探險清單）
                 </button>
               )}
             </div>
@@ -2308,7 +2710,9 @@ export function App() {
                     const travelSec = engine ? dist / effectiveSpeedKmS : 0;
                     return (
                       <div key={d.id} className={`flex items-center gap-2 rounded border-2 px-2 py-1.5 ${selected === d.id ? "border-[var(--gold)] bg-[var(--surface2)]" : isCurrent || isTarget ? "border-[var(--accent)] bg-[var(--surface2)]" : "border-[var(--border)]"}`}>
-                        <span className="inline-block h-4 w-4 shrink-0 border-2 border-black" style={{ background: d.color }} aria-hidden />
+                        <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 border-black text-xs" style={{ background: destExplored(d.id) ? d.color : "#1e2842" }} aria-hidden>
+                          {destExplored(d.id) ? "" : "?"}
+                        </span>
                         <div className="min-w-0 flex-1">
                           <p className="text-sm font-bold">
                             <button
@@ -2320,14 +2724,23 @@ export function App() {
                             >
                               {d.name}
                             </button>
+                            <span className={`ml-2 text-xs ${destExplored(d.id) ? "text-[var(--accent)]" : "text-[var(--dim)]"}`}>
+                              {destExplored(d.id) ? "✓ 已探險" : "？ 尚未探險"}
+                            </span>
                             {isCurrent && <span className="ml-2 text-[var(--accent)]">● 目前位置</span>}
                             {isTarget && <span className="ml-2 text-[var(--gold)]">● 航向中</span>}
                             {selected === d.id && <span className="ml-2 text-[var(--gold)]">◎ 已選取</span>}
                           </p>
                           <p className="text-xs text-[var(--dim)]">
-                            {d.desc}
-                            {d.mineName && ` 可採：${d.mineName}。`}
-                            {d.diameterKm > 0 ? ` 直徑 ${d.diameterKm.toLocaleString()} km・${d.ring}。` : ` ${d.bodyType}。`}
+                            {destExplored(d.id) ? (
+                              <>
+                                {d.desc}
+                                {d.mineName && ` 可採：${d.mineName}。`}
+                                {d.diameterKm > 0 ? ` 直徑 ${d.diameterKm.toLocaleString()} km・${d.ring}。` : ` ${d.bodyType}。`}
+                              </>
+                            ) : (
+                              "尚未探險：細節未解鎖（地圖剪影），仍可航向；抵達後加入已探險清單。"
+                            )}
                           </p>
                         </div>
                         {!isCurrent && !isTarget && (
@@ -2382,21 +2795,10 @@ export function App() {
                       🔧 維修船體（零件 -{state.temporaryCrew.some((h) => h.heroId === "thor") ? "5，雷神協助 +30%" : "10"}）
                     </button>
                   </div>
-                  {state.discovered.length > 0 && (
-                    <div className="mt-3">
-                      <h3 className="pixel-font font-bold">已發現行星（{state.discovered.length}）</h3>
-                      <ul className="mt-1 space-y-1 text-sm">
-                        {state.discovered.map((p) => (
-                          <li key={p.id} className="flex gap-2">
-                            <span className="mt-1 inline-block h-3.5 w-3.5 shrink-0 border-2 border-black" style={{ background: p.color }} aria-hidden />
-                            <span>
-                              <strong>{p.name}</strong>（{p.type}，富含{p.resource}）— {p.desc}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
+                  <p className="mt-2 text-xs text-[var(--dim)]">
+                    掃描發現的行星會直接加入上方地圖的「已探險清單」（隨機風格：海洋／冰封／沙漠／七彩礦物／熔岩／森林／氣態巨行星／水晶／毒霧等），點清單可放大看地表。
+                    目前已探險 {state.exploredBodies.length} 個天體。
+                  </p>
                 </section>
 
                 <section aria-label="研發" className="block-panel p-3">
@@ -2484,7 +2886,7 @@ export function App() {
         )}
 
         <p className="mt-4 text-center text-xs text-[var(--dim)]">
-          單一任務線存在伺服器端：重開、換裝置都是同一進度，離線期間依真實時間與倍率繼續推進。目前全開放控制，開啟即可操控；向左滑進休息室看船員生活、英雄與植物，向右推進座艙用十字準星瞄準武器。遇到小行星等事件逾時未回應會自動繞過；探險數迴可付物資看答案；物資危機可按 SOS 求救，地球救援船（速度依世界經濟）與基地物資艙競速抵達。
+          單一任務線存在伺服器端：重開、換裝置都是同一進度，離線期間依真實時間與倍率繼續推進。目前全開放控制，開啟即可操控；向左滑進休息室看船員生活、英雄與植物，向右推進座艙用十字準星瞄準武器。地圖整合飛行路徑（原定虛線／實際實線／偏航橘線）與已探險清單，未探險星球只顯示剪影；座艙搖桿可偏航取得寶物，武器光束可換色蓄力發射；黑洞從旁經過可繞行、加速逃離或靠近觀測，逾時自動繞過；探險數迴答對跳成功提示領獎、可付物資看答案；物資危機可按 SOS 求救，地球救援船（速度依世界經濟）與基地物資艙競速抵達。
         </p>
       </main>
     </div>

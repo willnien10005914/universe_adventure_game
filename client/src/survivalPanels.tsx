@@ -12,7 +12,7 @@ import { friendlyError } from "./errorText";
 type Data = ApiResponse<typeof api, "getState">;
 type State = Data["state"];
 type Catalog = Data["catalog"];
-type Planet = Catalog["planets"][number];
+type Planet = Catalog["planets"][number] & { style?: string };
 
 function fmtClock(ms: number): string {
   return new Intl.DateTimeFormat("zh-TW", {
@@ -54,10 +54,55 @@ function shade(hex: string, f: number): string {
 
 function surfaceColor(planet: Planet, u: number, v: number, zoom: number): string {
   // u,v in -1..1 across the disc. Detail octaves appear as you zoom in.
-  const seed = planet.id.length * 13 + planet.diameterKm % 97;
+  const seed = [...planet.id].reduce((a, c) => a + c.charCodeAt(0), 0) * 13 + planet.diameterKm % 97;
   const detail = zoom >= 2 ? noise2(u * 14 + 9, v * 14, seed + 5) * 0.16 : 0;
   const detail2 = zoom >= 4 ? noise2(u * 34, v * 34 + 7, seed + 9) * 0.12 : 0;
   const lat = Math.abs(v);
+  const n0 = noise2(u * 4 + 3, v * 4, seed) + detail;
+  switch (planet.style) {
+    case "ocean": {
+      if (n0 > 0.78) return shade("#7ee8a2", 0.9 + detail2 * 2); // tiny islands
+      return shade(n0 > 0.55 ? "#2f9dff" : n0 > 0.38 ? "#1f7fe0" : "#1450a8", 0.92 + detail);
+    }
+    case "ice": {
+      if (n0 > 0.72) return shade("#ffffff", 0.95);
+      return shade(n0 > 0.48 ? "#cfeefb" : "#8fcbe8", 0.92 + detail2 * 2);
+    }
+    case "desert": {
+      const dune = Math.sin((u * 3 + v * 7) + noise2(u * 3, v * 3, seed) * 3);
+      return shade(dune > 0.35 ? "#f0bc6b" : dune > -0.3 ? "#e0a24d" : "#b56f2a", 0.9 + detail2 * 2);
+    }
+    case "rainbow": {
+      const band = Math.floor(((v + 1) / 2 + noise2(u * 2, v * 2, seed) * 0.18) * 7);
+      const cols = ["#ff5252", "#ff8a3c", "#ffd23c", "#5fc94e", "#2f9dff", "#7a4dff", "#ff6be8"];
+      return shade(cols[Math.abs(band) % 7] ?? "#c86be8", 0.88 + detail2 * 2);
+    }
+    case "lava": {
+      if (n0 > 0.68) return shade("#ff6a2c", 1);
+      if (n0 > 0.6) return shade("#ffb03c", 0.95);
+      return shade(n0 > 0.42 ? "#4a2c22" : "#2b1a16", 0.9 + detail2 * 2);
+    }
+    case "forest": {
+      return shade(n0 > 0.62 ? "#57c96b" : n0 > 0.42 ? "#2f9e57" : "#1d6b3a", 0.9 + detail2 * 2);
+    }
+    case "gas": {
+      const band = Math.sin(v * 10 + noise2(u * 2, v * 2, seed) * 1.8);
+      return shade(band > 0.35 ? planet.color : band > -0.3 ? planet.accent : shade(planet.color, 0.72), 0.94 + detail);
+    }
+    case "crystal": {
+      const facet = hash2(Math.round(u * 9), Math.round(v * 9), seed);
+      return shade(facet > 0.72 ? "#e6f7ff" : facet > 0.45 ? "#a89bff" : "#6a5ae0", 0.92 + detail2 * 2);
+    }
+    case "toxic": {
+      const swirl = Math.sin((u - v * 1.7) * 6 + noise2(u * 3, v * 3, seed) * 3.4);
+      return shade(swirl > 0.45 ? "#b46be8" : swirl > -0.2 ? "#9ec94d" : "#5f7a2c", 0.92 + detail);
+    }
+    case "rocky": {
+      return shade(n0 > 0.6 ? "#b8a894" : n0 > 0.42 ? "#8d7f6e" : "#5f554a", 0.9 + detail2 * 2);
+    }
+    default:
+      break;
+  }
   switch (planet.id) {
     case "earth": {
       if (lat > 0.86) return shade("#eef6ff", 0.92 + detail);
@@ -123,8 +168,39 @@ export function drawPlanet(
   }
   const cx = W / 2 + pan.x, cy = H / 2 + pan.y;
   const R = Math.min(W, H) * 0.34 * zoom;
-  const hasRing = planet.id === "saturn" || planet.id === "uranus" || planet.id === "neptune" || planet.id === "jupiter";
-  const ringAlpha = planet.id === "saturn" ? 0.95 : planet.id === "jupiter" ? 0.25 : 0.45;
+  const hasRing = planet.id === "saturn" || planet.id === "uranus" || planet.id === "neptune" || planet.id === "jupiter" || planet.style === "gas";
+  const ringAlpha = planet.id === "saturn" || planet.style === "gas" ? 0.95 : planet.id === "jupiter" ? 0.25 : 0.45;
+  if (planet.style === "blackhole") {
+    // Accretion disk + photon ring + gravitational distortion arcs.
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(1, 0.34);
+    for (let i = 0; i < 7; i++) {
+      ctx.beginPath();
+      ctx.strokeStyle = `rgba(${255 - i * 18},${150 - i * 12},${60 + i * 10},${0.95 - i * 0.11})`;
+      ctx.lineWidth = Math.max(3, R * (0.16 - i * 0.015));
+      ctx.arc(0, 0, R * (1.05 + i * 0.22), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+    ctx.beginPath();
+    ctx.fillStyle = "#000000";
+    ctx.arc(cx, cy, R * 0.72, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.strokeStyle = "rgba(255,220,170,0.95)";
+    ctx.lineWidth = Math.max(2, R * 0.045);
+    ctx.arc(cx, cy, R * 0.74, 0, Math.PI * 2);
+    ctx.stroke();
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath();
+      ctx.strokeStyle = `rgba(180,210,255,${0.5 - i * 0.13})`;
+      ctx.lineWidth = 2;
+      ctx.arc(cx, cy, R * (1.55 + i * 0.3), Math.PI * (0.15 + i * 0.2), Math.PI * (0.85 + i * 0.2));
+      ctx.stroke();
+    }
+    return;
+  }
   const drawRing = (front: boolean) => {
     if (!hasRing) return;
     ctx.save();
@@ -145,7 +221,7 @@ export function drawPlanet(
   drawRing(false);
   // Blocky Minecraft-style surface: square blocks, finer as you zoom.
   const block = Math.max(3, Math.round(11 / Math.sqrt(zoom)));
-  const seed = planet.id.length * 13 + (planet.diameterKm % 97);
+  const seed = [...planet.id].reduce((a, c) => a + c.charCodeAt(0), 0) * 13 + (planet.diameterKm % 97);
   for (let y = cy - R; y < cy + R; y += block) {
     for (let x = cx - R; x < cx + R; x += block) {
       const u = (x + block / 2 - cx) / R;
@@ -159,7 +235,7 @@ export function drawPlanet(
       ctx.fillStyle = `rgba(0,0,20,${Math.max(0, 0.55 - light * 0.5)})`;
       ctx.fillRect(x, y, block, block);
       // clouds (earth / venus / gas giants), clearer when zoomed
-      if (["earth", "venus", "jupiter", "saturn"].includes(planet.id)) {
+      if (["earth", "venus", "jupiter", "saturn"].includes(planet.id) || planet.style === "gas" || planet.style === "toxic" || planet.style === "ocean") {
         const cloud = noise2(u * 6 + 20, v * 9, seed + 21);
         if (cloud > (zoom >= 2 ? 0.62 : 0.7)) {
           ctx.fillStyle = `rgba(255,255,255,${zoom >= 3 ? 0.55 : 0.35})`;
@@ -174,7 +250,7 @@ export function drawPlanet(
     }
   }
   // craters (moon / mercury / mars), more visible as you zoom
-  if (["moon", "mercury", "mars"].includes(planet.id)) {
+  if (["moon", "mercury", "mars"].includes(planet.id) || planet.style === "rocky" || planet.style === "desert") {
     const count = zoom >= 3 ? 26 : 12;
     for (let i = 0; i < count; i++) {
       const a = hash2(i, 1, seed) * Math.PI * 2;

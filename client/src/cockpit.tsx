@@ -45,6 +45,46 @@ type ShotFx = {
   x: number; y: number; at: number; weapon: string;
   tier: string; damage: number; practice: boolean;
 };
+type BeamFx = { x: number; y: number; at: number; weapon: string; colorId: string };
+
+/** Synthesized charge -> beam -> explosion sound (no audio files). */
+function playBeamSound(weapon: string, muted: boolean) {
+  if (muted) return;
+  try {
+    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    const t0 = ctx.currentTime;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.exponentialRampToValueAtTime(0.16, t0 + 0.3);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.05);
+    gain.connect(ctx.destination);
+    const charge = ctx.createOscillator();
+    charge.type = "sawtooth";
+    charge.frequency.setValueAtTime(90, t0);
+    charge.frequency.exponentialRampToValueAtTime(weapon === "ki" ? 880 : 620, t0 + 0.32);
+    charge.frequency.exponentialRampToValueAtTime(70, t0 + 0.85);
+    charge.connect(gain);
+    charge.start(t0);
+    charge.stop(t0 + 1.05);
+    const boom = ctx.createOscillator();
+    boom.type = "sine";
+    boom.frequency.setValueAtTime(160, t0 + 0.62);
+    boom.frequency.exponentialRampToValueAtTime(38, t0 + 1.0);
+    const boomGain = ctx.createGain();
+    boomGain.gain.setValueAtTime(0.0001, t0 + 0.62);
+    boomGain.gain.exponentialRampToValueAtTime(0.28, t0 + 0.7);
+    boomGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.05);
+    boom.connect(boomGain);
+    boomGain.connect(ctx.destination);
+    boom.start(t0 + 0.62);
+    boom.stop(t0 + 1.1);
+    window.setTimeout(() => void ctx.close().catch(() => undefined), 1300);
+  } catch {
+    /* audio unavailable: visual FX still plays */
+  }
+}
 
 export function CockpitScreen(props: {
   state: State;
@@ -67,7 +107,7 @@ export function CockpitScreen(props: {
   const missiles = Math.floor(state.resources.missiles ?? 0);
   const power = Math.floor(state.resources.power ?? 0);
 
-  const [weaponId, setWeaponId] = useState<"laser" | "missile">(
+  const [weaponId, setWeaponId] = useState<"laser" | "missile" | "ki">(
     hasLaser ? "laser" : "missile",
   );
   // If the laser gets researched while sitting in the cockpit, offer it.
@@ -86,7 +126,23 @@ export function CockpitScreen(props: {
 
   const weapon = catalog.weapons.find((w) => w.id === weaponId) ?? catalog.weapons[0]!;
   const weaponReady =
-    weaponId === "laser" ? hasLaser && power >= weapon.ammoCost : missiles >= 1;
+    weaponId === "missile" ? missiles >= 1 : hasLaser && power >= weapon.ammoCost;
+  const beamColor = catalog.beamColors.find((c) => c.id === state.beamColor) ?? catalog.beamColors[0]!;
+  const [beamFx, setBeamFx] = useState<BeamFx | null>(null);
+  const [muted, setMuted] = useState(() => {
+    try { return localStorage.getItem("cockpit-muted") === "1"; } catch { return false; }
+  });
+  const [shakeFx, setShakeFx] = useState(() => {
+    try {
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return false;
+      return localStorage.getItem("cockpit-shake") !== "0";
+    } catch { return true; }
+  });
+  const startBeamFx = (pt: { x: number; y: number }) => {
+    setBeamFx({ x: pt.x, y: pt.y, at: Date.now(), weapon: weaponId, colorId: beamColor.id });
+    playBeamSound(weaponId, muted);
+    window.setTimeout(() => setBeamFx((fx) => (fx && Date.now() - fx.at >= 1050 ? null : fx)), 1150);
+  };
   const cooldownLeftMs = Math.max(0, cooldownUntil - nowMs);
   const cooling = cooldownLeftMs > 0;
 
@@ -121,6 +177,34 @@ export function CockpitScreen(props: {
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["mission"] }),
   });
 
+  const steer = useMutation({
+    mutationFn: async (delta: number) => {
+      const treasure = (state.treasures ?? []).find((x) => x.status === "available");
+      return await api.steerShip({ delta, targetTreasureId: treasure?.id });
+    },
+    onSuccess: (r) => {
+      setLastShot(r.message);
+      props.onNotice(r.message);
+      queryClient.invalidateQueries({ queryKey: ["mission"] });
+    },
+    onError: (e) => props.onNotice(friendlyError(e)),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["mission"] }),
+  });
+  const colorMut = useMutation({
+    mutationFn: async (colorId: string) => await api.setBeamColor({ colorId }),
+    onSuccess: (r) => {
+      props.onNotice(r.message);
+      queryClient.invalidateQueries({ queryKey: ["mission"] });
+    },
+    onError: (e) => props.onNotice(friendlyError(e)),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["mission"] }),
+  });
+  const [joyOffset, setJoyOffset] = useState(0);
+  const joyRef = useRef<HTMLDivElement>(null);
+  const joyDrag = useRef(false);
+  const availableTreasure = (state.treasures ?? []).find((x) => x.status === "available") ?? null;
+  const lateral = state.shipLateral ?? 0;
+
   // Practice target: a drone weak point drifting on a Lissajous path.
   const practiceWp = useMemo(
     () => ({
@@ -151,9 +235,15 @@ export function CockpitScreen(props: {
       return;
     }
     if (!ev) {
+      startBeamFx(pt);
       // Practice range: judged locally, never touches ammo/power/server.
       const dist = Math.hypot(pt.x - practiceWp.x, pt.y - practiceWp.y);
       const radius = weapon.radius + (weaponId === "missile" && hasMissileSys ? 0.05 : 0);
+      const lockedPractice = weaponId !== "missile" && !hasLaser;
+      if (lockedPractice) {
+        setLastShot(`🔒 ${weapon.name}尚未研發（需研發雷射武器），練習光束只是預覽，不耗電力。回主畫面研發後即可實戰發射。`);
+        return;
+      }
       const tier = dist <= 0.05 ? "critical" : dist <= radius ? "weak" : dist <= weapon.bodyRadius ? "graze" : "miss";
       setPracticeScore((s) => ({ hits: s.hits + (tier === "miss" ? 0 : 1), shots: s.shots + 1 }));
       setShotFx({ x: pt.x, y: pt.y, at: Date.now(), weapon: weaponId, tier, damage: 0, practice: true });
@@ -172,14 +262,15 @@ export function CockpitScreen(props: {
     if (fire.isPending || cooling) return;
     if (!weaponReady) {
       props.onNotice(
-        weaponId === "laser"
+        weaponId !== "missile"
           ? hasLaser
-            ? `電力不足，雷射發射需要 ${weapon.ammoCost} 單位電力（目前 ${power}）。`
-            : "尚未研發雷射武器：請改用飛彈，或回主畫面研發雷射武器。"
-          : "飛彈已用完（剩 0 枚）：請改用雷射炮，或選擇逃跑／繞行／付物資引開對方。",
+            ? `電力不足，${weapon.name}發射需要 ${weapon.ammoCost} 單位電力（目前 ${power}）。`
+            : `尚未研發雷射武器，無法使用${weapon.name}：請改用飛彈，或回主畫面研發雷射武器。`
+          : "飛彈已用完（剩 0 枚）：請改用雷射炮／氣功波，或選擇逃跑／繞行／付物資引開對方。",
       );
       return;
     }
+    startBeamFx(pt);
     fire.mutate(pt);
   };
 
@@ -198,7 +289,7 @@ export function CockpitScreen(props: {
   return (
     <section aria-label="太空艙座艙：武器瞄準" className="block-panel mt-3 p-3">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="pixel-font text-lg font-bold">🎛 太空艙座艙・武器系統</h2>
+        <h2 className="pixel-font text-lg font-bold">🎛 太空艙座艙・武器與搖桿</h2>
         <span className="text-sm text-[var(--dim)]">
           {ev
             ? `⚠ 攻擊事件進行中：${ev.title}`
@@ -212,11 +303,12 @@ export function CockpitScreen(props: {
       </div>
 
       {/* weapon selection: availability follows research + remaining ammo */}
-      <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2" role="group" aria-label="選擇武器">
+      <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3" role="group" aria-label="選擇武器">
         {catalog.weapons.map((w) => {
           const isLaser = w.id === "laser";
-          const locked = isLaser && !hasLaser;
-          const ammo = isLaser ? power : missiles;
+          const isKi = w.id === "ki";
+          const locked = (isLaser || isKi) && !hasLaser;
+          const ammo = w.id === "missile" ? missiles : power;
           const empty = !locked && ammo < w.ammoCost;
           const radius = w.radius + (!isLaser && hasMissileSys ? 0.05 : 0);
           const dmgWeak = w.damageWeak + (!isLaser && hasMissileSys ? 15 : 0);
@@ -229,21 +321,21 @@ export function CockpitScreen(props: {
               className={`block-btn p-2.5 text-left ${
                 weaponId === w.id ? "bg-[var(--red)] text-white" : "bg-[var(--surface2)]"
               } ${locked || empty ? "opacity-60" : ""}`}
-              onClick={() => setWeaponId(w.id as "laser" | "missile")}
+              onClick={() => setWeaponId(w.id as "laser" | "missile" | "ki")}
             >
               <span className="flex flex-wrap items-baseline gap-x-2 font-bold">
-                {isLaser ? "🔫" : "🚀"} {w.name}
+                {isLaser ? "🔫" : isKi ? "🔵" : "🚀"} {w.name}
                 {locked && <span className="text-sm">🔒 尚未研發</span>}
                 {!isLaser && hasMissileSys && <span className="text-sm">🎯 飛彈系統已研發</span>}
                 <span className="pixel-font ml-auto text-sm">
-                  {isLaser ? `電力 ${power}（每發 -${w.ammoCost}）` : `飛彈剩 ${missiles} 枚`}
+                  {w.id === "missile" ? `飛彈剩 ${missiles} 枚` : `電力 ${power}（每發 -${w.ammoCost}）`}
                 </span>
               </span>
               <span className="mt-0.5 block text-xs opacity-90">
                 {locked
-                  ? "研發「雷射武器」（雷射組件 2＋稀有金屬 1）後解鎖：連發低傷、耗電力不耗彈藥。"
+                  ? `研發「雷射武器」（雷射組件 2＋稀有金屬 1）後解鎖${isKi ? "氣功波：蓄力粗大光束、高傷耗電" : "：連發低傷、耗電力不耗彈藥"}。`
                   : `${w.desc}弱點傷害 ${dmgWeak}、核心 ${w.damageCritical + (!isLaser && hasMissileSys ? 15 : 0)}、擦傷 ${w.damageGraze}、命中半徑 ${Math.round(radius * 100)}%。`}
-                {empty && !locked && (isLaser ? "⚠ 電力不足，暫時無法發射。" : "⚠ 飛彈用完了。")}
+                {empty && !locked && (w.id === "missile" ? "⚠ 飛彈用完了。" : "⚠ 電力不足，暫時無法發射。")}
               </span>
             </button>
           );
@@ -259,6 +351,56 @@ export function CockpitScreen(props: {
         </button>
       </p>
 
+      {/* beam color (saved in state) + sound / shake toggles */}
+      <div className="mt-2 flex flex-wrap items-center gap-2" role="group" aria-label="武器光束顏色">
+        <span className="text-sm font-bold">光束顏色：</span>
+        {catalog.beamColors.map((c) => (
+          <button
+            key={c.id}
+            type="button"
+            disabled={readOnly || colorMut.isPending}
+            aria-label={`光束顏色${c.name}`}
+            aria-pressed={beamColor.id === c.id}
+            className={`block-btn flex items-center gap-1.5 px-2.5 py-1.5 text-sm ${beamColor.id === c.id ? "bg-[var(--gold)] text-black" : "bg-[var(--surface2)]"}`}
+            onClick={() => colorMut.mutate(c.id)}
+          >
+            <span
+              className={`inline-block h-4 w-7 rounded-full border-2 border-black ${c.id === "rainbow" ? "rainbow-hue" : ""}`}
+              style={{ background: `linear-gradient(90deg, ${c.edge}, ${c.mid}, ${c.core}, ${c.mid}, ${c.edge})` }}
+              aria-hidden
+            />
+            {c.name}
+          </button>
+        ))}
+        <button
+          type="button"
+          aria-pressed={!muted}
+          aria-label={muted ? "開啟武器音效" : "靜音武器音效"}
+          className="block-btn bg-[var(--surface2)] px-2.5 py-1.5 text-sm"
+          onClick={() => {
+            const next = !muted;
+            setMuted(next);
+            try { localStorage.setItem("cockpit-muted", next ? "1" : "0"); } catch { /* ignore */ }
+          }}
+        >
+          {muted ? "🔇 音效關" : "🔊 音效開"}
+        </button>
+        <button
+          type="button"
+          aria-pressed={shakeFx}
+          aria-label={shakeFx ? "關閉震動與閃光" : "開啟震動與閃光"}
+          className="block-btn bg-[var(--surface2)] px-2.5 py-1.5 text-sm"
+          onClick={() => {
+            const next = !shakeFx;
+            setShakeFx(next);
+            try { localStorage.setItem("cockpit-shake", next ? "1" : "0"); } catch { /* ignore */ }
+          }}
+        >
+          {shakeFx ? "📳 震動/閃光開" : "震動/閃光關"}
+        </button>
+        <span className="text-xs text-[var(--dim)]">顏色保存在任務狀態；音效為合成音，可靜音。</span>
+      </div>
+
       {/* cockpit viewport */}
       <div
         data-crosshair="true"
@@ -269,7 +411,7 @@ export function CockpitScreen(props: {
             ? `座艙瞄準畫面：移動十字準星對準${enemy}移動中的發光弱點，點擊或按 Enter 以${weapon.name}發射`
             : "座艙練習瞄準畫面：移動十字準星對準練習無人機弱點，點擊發射練習（不耗彈藥）"
         }
-        className="relative mt-2 aspect-[16/10] w-full cursor-crosshair touch-none overflow-hidden rounded border-[3px] border-black bg-[#05081a]"
+        className={`relative mt-2 aspect-[16/10] w-full cursor-crosshair touch-none overflow-hidden rounded border-[3px] border-black bg-[#05081a] ${beamFx && shakeFx ? "cockpit-shake" : ""}`}
         onPointerMove={(e) => setCross(pointFromEvent(e))}
         onPointerDown={(e) => {
           const pt = pointFromEvent(e);
@@ -368,11 +510,80 @@ export function CockpitScreen(props: {
           <span className="absolute right-[-9px] top-1/2 h-0.5 w-3.5 -translate-y-1/2 bg-[var(--red)]" />
         </div>
 
+        {/* weapon FX: charge orb -> thick beam from cannons -> explosion */}
+        {beamFx && (() => {
+          const color = catalog.beamColors.find((c) => c.id === beamFx.colorId) ?? beamColor;
+          const thick = beamFx.weapon === "ki" ? 34 : beamFx.weapon === "missile" ? 13 : 16;
+          const origin = { x: 50, y: 96 };
+          const target = { x: beamFx.x * 100, y: beamFx.y * 100 };
+          const angle = Math.atan2(target.y - origin.y, target.x - origin.x) * (180 / Math.PI);
+          const len = Math.hypot(target.x - origin.x, target.y - origin.y);
+          return (
+            <div key={beamFx.at} className="pointer-events-none absolute inset-0" aria-hidden>
+              {shakeFx && <div className="flash-fade absolute inset-0" style={{ background: color.core }} />}
+              {/* charge orb at the ship's cannons */}
+              <div
+                className={`beam-charge absolute rounded-full ${color.id === "rainbow" ? "rainbow-hue" : ""}`}
+                style={{
+                  left: `${origin.x}%`, top: `${origin.y}%`,
+                  width: beamFx.weapon === "ki" ? 92 : 56, height: beamFx.weapon === "ki" ? 92 : 56,
+                  background: `radial-gradient(circle, #ffffff 0%, ${color.core} 32%, ${color.mid} 62%, transparent 72%)`,
+                  boxShadow: `0 0 44px 14px ${color.mid}`,
+                }}
+              />
+              {/* beam / missile trail from bottom cannons to crosshair */}
+              <div
+                className={`beam-fire absolute origin-left rounded-full ${color.id === "rainbow" ? "rainbow-hue" : ""}`}
+                style={{
+                  left: `${origin.x}%`, top: `${origin.y}%`,
+                  width: `${len}%`, height: thick,
+                  transform: `translateY(-50%) rotate(${angle}deg)`,
+                  background: beamFx.weapon === "missile"
+                    ? `linear-gradient(90deg, transparent, ${color.edge} 45%, ${color.mid} 82%, #ffffff)`
+                    : `linear-gradient(180deg, transparent, ${color.edge} 18%, ${color.mid} 38%, #ffffff 50%, ${color.core} 62%, ${color.edge} 84%, transparent)`,
+                  boxShadow: `0 0 ${thick}px ${Math.round(thick / 2)}px ${color.mid}`,
+                }}
+              />
+              {beamFx.weapon === "missile" && (
+                <div
+                  className="beam-fire absolute text-3xl"
+                  style={{ left: `${target.x}%`, top: `${target.y}%`, transform: "translate(-50%, -50%)" }}
+                >
+                  🚀
+                </div>
+              )}
+              {/* explosion + particles at the target */}
+              <div
+                className="explosion-pop absolute rounded-full"
+                style={{
+                  left: `${target.x}%`, top: `${target.y}%`, width: 90, height: 90,
+                  background: `radial-gradient(circle, #ffffff 0%, ${color.core} 30%, ${color.mid} 58%, transparent 72%)`,
+                  boxShadow: `0 0 52px 18px ${color.mid}`,
+                }}
+              />
+              {Array.from({ length: 14 }, (_, i) => (
+                <span
+                  key={i}
+                  className="particle-fly absolute block rounded-full"
+                  style={{
+                    left: `${target.x}%`, top: `${target.y}%`,
+                    width: i % 3 === 0 ? 9 : 6, height: i % 3 === 0 ? 9 : 6,
+                    background: i % 2 === 0 ? color.core : color.mid,
+                    boxShadow: `0 0 10px 3px ${color.mid}`,
+                    ["--p-angle" as string]: `${i * 26}deg`,
+                    ["--p-dist" as string]: `${58 + (i % 5) * 18}px`,
+                  } as React.CSSProperties}
+                />
+              ))}
+            </div>
+          );
+        })()}
+
         {/* dashboard strip */}
         <div className="pointer-events-none absolute inset-x-[5%] bottom-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 rounded bg-black/65 px-2 py-1 text-[11px]">
           <span className="pixel-font font-bold text-[var(--gold)]">
-            {weapon.name}
-            {weaponId === "laser" ? `・電力 ${power}` : `・飛彈 ${missiles} 枚`}
+            {weapon.name}・{beamColor.name}
+            {weaponId === "missile" ? `・飛彈 ${missiles} 枚` : `・電力 ${power}`}
           </span>
           <span>船體 {Math.round(state.hull)}%</span>
           {ev && <span>剩餘射擊窗口 {ev.shotsLeft ?? 8} 發</span>}
@@ -426,6 +637,136 @@ export function CockpitScreen(props: {
         </span>
       </div>
 
+      {/* joystick deviation + treasure track */}
+      <div className="mt-3 rounded border-2 border-[var(--border)] bg-[var(--surface2)] p-3" aria-label="搖桿偏航與寶物點">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h3 className="pixel-font font-bold">🕹 搖桿偏航（取得寶物）</h3>
+          <span className="text-sm text-[var(--dim)]">
+            {state.leg
+              ? `航線位置 ${lateral.toFixed(2)}（左 -1 ～ 右 +1）・偏航耗少量燃料、稍微拉長航程，之後自動修正回原航線`
+              : "航行中才能偏航；寶物點會出現在航線左右前方"}
+          </span>
+        </div>
+        {/* lateral track: planned route center, ship + treasure markers */}
+        <div className="relative mt-3 h-12 rounded border-2 border-black bg-[#05081a]" aria-label={`航線位置圖：飛船在 ${lateral.toFixed(2)}${availableTreasure ? `，寶物${availableTreasure.name}在 ${availableTreasure.lateral.toFixed(2)}` : ""}`}>
+          <div className="absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 bg-[rgba(160,190,255,0.7)]" aria-hidden />
+          <span className="absolute left-2 top-1 text-[11px] text-[var(--dim)]">◀ 左偏航</span>
+          <span className="absolute left-1/2 top-1 -translate-x-1/2 text-[11px] text-[var(--dim)]">原定航線</span>
+          <span className="absolute right-2 top-1 text-[11px] text-[var(--dim)]">右偏航 ▶</span>
+          {availableTreasure && (
+            <span
+              className="absolute top-5 -translate-x-1/2 text-center text-lg leading-none"
+              style={{ left: `${((availableTreasure.lateral + 1) / 2) * 100}%` }}
+              aria-hidden
+            >
+              {availableTreasure.icon}
+              <span className="block text-[10px] font-bold text-[var(--gold)]">{availableTreasure.name}</span>
+            </span>
+          )}
+          <span
+            className="absolute top-4 -translate-x-1/2 text-2xl leading-none transition-all"
+            style={{ left: `${((lateral + 1) / 2) * 100}%` }}
+            aria-hidden
+          >
+            🚀
+          </span>
+        </div>
+        <p className="mt-1 text-sm" role="status">
+          {availableTreasure
+            ? `🎁 寶物點：${availableTreasure.icon}${availableTreasure.name}在航線${availableTreasure.lateral < 0 ? "左" : "右"}側、航程約 ${Math.round(availableTreasure.frac * 100)}% 處。${Math.abs(lateral - availableTreasure.lateral) <= 0.28 ? "已對準，經過時自動取得！" : `用搖桿往${availableTreasure.lateral < lateral ? "左" : "右"}偏航靠近。`}`
+            : state.leg
+              ? "目前前方沒有寶物點，航行中會隨機出現（物資艙／稀有礦／元素結晶／英雄訊號），地圖上也會標出。"
+              : "出發航行後，寶物點會出現在航線左右前方。"}
+          {(state.treasureCollectedCount ?? 0) > 0 && ` 已取得寶物 ${state.treasureCollectedCount} 件。`}
+          {(state.deviationCount ?? 0) > 0 && ` 已偏航 ${state.deviationCount} 次（紀錄在任務紀錄與飛行路徑圖）。`}
+        </p>
+        <div className="mt-2 flex flex-wrap items-center gap-3">
+          <div
+            ref={joyRef}
+            role="slider"
+            tabIndex={0}
+            aria-label="偏航搖桿：拖曳往左或往右偏航，放開送出；鍵盤左右方向鍵也可偏航"
+            aria-valuemin={-1}
+            aria-valuemax={1}
+            aria-valuenow={Number(lateral.toFixed(2))}
+            aria-disabled={readOnly || !state.leg}
+            className={`relative h-28 w-28 shrink-0 touch-none rounded-full border-[3px] border-black bg-[#0a1128] ${readOnly || !state.leg ? "opacity-50" : "cursor-grab active:cursor-grabbing"}`}
+            onPointerDown={(e) => {
+              if (readOnly) { props.onNotice("朋友觀看模式（唯讀）：可以看路徑與寶物點，但不能操作搖桿。"); return; }
+              if (!state.leg) { props.onNotice("搖桿偏航要在航行中才能使用。"); return; }
+              joyDrag.current = true;
+              (e.target as HTMLDivElement).setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={(e) => {
+              if (!joyDrag.current || !joyRef.current) return;
+              const rect = joyRef.current.getBoundingClientRect();
+              const dx = e.clientX - (rect.left + rect.width / 2);
+              setJoyOffset(Math.max(-42, Math.min(42, dx)));
+            }}
+            onPointerUp={() => {
+              if (!joyDrag.current) return;
+              joyDrag.current = false;
+              const delta = joyOffset / 42;
+              setJoyOffset(0);
+              if (Math.abs(delta) >= 0.12) steer.mutate(Number(delta.toFixed(2)));
+              else props.onNotice("搖桿推太小了：往左或往右推多一點再放開偏航。");
+            }}
+            onPointerCancel={() => { joyDrag.current = false; setJoyOffset(0); }}
+            onKeyDown={(e) => {
+              if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+              e.preventDefault();
+              e.stopPropagation();
+              if (readOnly) { props.onNotice("朋友觀看模式（唯讀）：不能操作搖桿。"); return; }
+              if (!state.leg) { props.onNotice("搖桿偏航要在航行中才能使用。"); return; }
+              steer.mutate(e.key === "ArrowLeft" ? -0.35 : 0.35);
+            }}
+          >
+            <div className="absolute inset-x-3 top-1/2 h-1 -translate-y-1/2 rounded bg-[var(--border)]" aria-hidden />
+            <div
+              className="absolute left-1/2 top-1/2 flex h-14 w-14 items-center justify-center rounded-full border-[3px] border-black bg-[var(--orange)] text-2xl shadow-[0_4px_0_rgba(0,0,0,0.55)]"
+              style={{ transform: `translate(calc(-50% + ${joyOffset}px), -50%)` }}
+              aria-hidden
+            >
+              🕹
+            </div>
+            <span className="absolute bottom-1 left-1/2 -translate-x-1/2 whitespace-nowrap text-[10px] text-[var(--dim)]">拖曳偏航</span>
+          </div>
+          <div className="flex min-w-0 flex-1 flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={readOnly || !state.leg || steer.isPending}
+              aria-label="往左偏航"
+              className="block-btn min-h-12 bg-[var(--surface)] px-5 py-2.5"
+              onClick={() => steer.mutate(-0.4)}
+            >
+              ◀ 往左偏航
+            </button>
+            <button
+              type="button"
+              disabled={readOnly || !state.leg || steer.isPending || Math.abs(lateral) < 0.05}
+              aria-label="修正回原航線"
+              className="block-btn min-h-12 bg-[var(--surface)] px-5 py-2.5"
+              onClick={() => steer.mutate(Number((-lateral).toFixed(2)))}
+            >
+              ◎ 回正航線
+            </button>
+            <button
+              type="button"
+              disabled={readOnly || !state.leg || steer.isPending}
+              aria-label="往右偏航"
+              className="block-btn min-h-12 bg-[var(--surface)] px-5 py-2.5"
+              onClick={() => steer.mutate(0.4)}
+            >
+              往右偏航 ▶
+            </button>
+            <span className="w-full text-xs text-[var(--dim)]">
+              滑鼠／手指拖曳搖桿放開偏航，或點按鈕、聚焦搖桿後按方向鍵。每次偏航的方向、原因（目標寶物）、燃料與結果都寫入任務紀錄與飛行路徑圖標記。
+              {readOnly ? "觀看模式唯讀，不能操作搖桿。" : ""}
+            </span>
+          </div>
+        </div>
+      </div>
+
       {lastShot && (
         <p className="mt-2 rounded border-2 border-[var(--gold)] bg-[var(--surface2)] px-3 py-2 text-sm font-bold" role="status">
           {lastShot}
@@ -438,7 +779,7 @@ export function CockpitScreen(props: {
             {ev.desc} 弱點會移動，命中弱點傷害最高、擦傷船身少量傷害、未命中會遭反擊
             {hasShield || hasArmor ? "（防護罩／裝甲已減少反擊傷害）" : "（研發防護罩／裝甲可減少反擊傷害）"}。
             {!hasLaser && missiles <= 0 && (
-              <strong className="text-[var(--red)]">目前沒有可用武器（未研發雷射、飛彈也用完了），只能逃跑、繞行或付物資引開對方。</strong>
+              <strong className="text-[var(--red)]">目前沒有可用武器（未研發雷射／氣功波、飛彈也用完了），只能逃跑、繞行或付物資引開對方。</strong>
             )}
           </p>
           <div className="mt-2 flex flex-wrap gap-2">
@@ -468,7 +809,7 @@ export function CockpitScreen(props: {
       )}
       {!ev && state.pendingEvent && (
         <p className="mt-2 text-sm font-bold text-[var(--gold)]">
-          ⚠ 目前事件「{state.pendingEvent.title}」不是攻擊事件，請回主畫面處理（逾時會自動繞過）。
+          {state.pendingEvent.kind === "blackhole" ? "🕳" : "⚠"} 目前事件「{state.pendingEvent.title}」不是攻擊事件，請回主畫面處理{state.pendingEvent.kind === "blackhole" ? "（繞行／加速逃離／靠近觀測）" : ""}（逾時會自動繞過）。
         </p>
       )}
     </section>

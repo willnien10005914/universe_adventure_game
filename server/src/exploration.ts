@@ -37,6 +37,14 @@ export type ExplorationTask = {
   // Avengers hero encountered at this body, invitable as temporary crew.
   answerRevealed: boolean;
   answerCostPaid: Record<string, number> | null;
+  // v9 random body style, rolled at encounter time and hidden from the
+  // client until landing (the map shows a silhouette before that).
+  bodyStyle?: string;
+  bodyColor?: string;
+  bodyAccent?: string;
+  bodyDiameterKm?: number;
+  bodyResource?: string;
+  bodyDesc?: string;
   heroOffer: {
     heroId: string;
     status: "offered" | "invited" | "declined";

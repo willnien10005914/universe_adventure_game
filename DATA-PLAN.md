@@ -35,3 +35,21 @@ crew/heroes/pets walk between activity stations purely client-side from
 existing state (health/morale/role/crew time shape where they go); plot
 planting/harvesting in the scene reuses plantCrop/harvestCrop/clearPlot/
 exchangeSeeds. No new external source, no state-shape change.
+
+Integrated map / explored list / flight path / treasures / beam FX (v9):
+no new external source. Explored bodies (Earth by default, Moon and other
+visited/scanned/landed bodies backfilled once from state + mission record
+commits) are the only bodies with revealed details; unexplored planets
+render as silhouettes and their rolled random style (ocean/ice/desert/
+rainbow/lava/forest/gas/crystal/toxic/rocky, plus black-hole encounters
+with accretion disk) is stripped from the client payload until landing,
+docking, or scanning. Flight path points (planned dashed / actual solid /
+deviation orange, clickable markers for exploration, treasure, black
+hole, rescue, hero) and treasure points are server state; the cockpit
+joystick steerShip action validates fuel, records direction/reason/
+result in commits + path, and collection is server-checked when passing
+the treasure. Beam color (blue/red/gold/purple/green/rainbow) is saved
+in state via setBeamColor; charge/beam/explosion animation and WebAudio
+synth sound are client-only (mutable, reduced-motion aware). Slitherlink
+manual solve shows a success popup with reward details client-side from
+the existing reward table; claiming still goes through submitExploration.

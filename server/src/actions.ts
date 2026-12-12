@@ -87,6 +87,45 @@ export const PLANETS = [
   { id: "neptune", name: "海王星", diameterKm: 49244, color: "#5a7dff", accent: "#2c3d9e", type: "冰巨行星", ring: "淡環", features: "深藍色，太陽系最強的風" },
 ] as const;
 
+// Random planet styles for newly generated / not-yet-explored bodies. The
+// style is rolled server-side at encounter/scan time but only revealed to
+// the player after landing, docking, or scanning; before that the map
+// shows a silhouette with a question mark and no surface detail.
+export const PLANET_STYLES = [
+  { id: "ocean", name: "海洋星球", color: "#1f7fe0", accent: "#7ee8d8", resource: "水冰", ring: "無環", desc: "整顆星球幾乎全是大海，只有零星島嶼露出水面。" },
+  { id: "ice", name: "冰封星球", color: "#bfe9f7", accent: "#5aa7c9", resource: "水冰", ring: "無環", desc: "表面被厚冰與雪原覆蓋，冰縫下藏著液態水。" },
+  { id: "desert", name: "沙漠星球", color: "#e0a24d", accent: "#a85f22", resource: "鐵礦", ring: "無環", desc: "一望無際的沙丘與乾涸峽谷，風暴時常捲起沙牆。" },
+  { id: "rainbow", name: "七彩礦物星球", color: "#c86be8", accent: "#ffd23c", resource: "稀有金屬", ring: "無環", desc: "地表礦脈呈現七彩色帶，陽光下像整顆星球在發光。" },
+  { id: "lava", name: "熔岩星球", color: "#5a2a1e", accent: "#ff6a2c", resource: "稀有金屬", ring: "無環", desc: "黑色玄武岩被熔岩河切開，火山不時噴發。" },
+  { id: "forest", name: "森林星球", color: "#2f9e57", accent: "#b7e26b", resource: "種子與食物", ring: "無環", desc: "整顆星球被巨型森林覆蓋，樹冠層像綠色海洋。" },
+  { id: "gas", name: "氣態巨行星", color: "#d9a06b", accent: "#8e5aa8", resource: "氫燃料", ring: "明顯光環", desc: "條紋雲帶與光環環繞，沒有固體表面可降落。" },
+  { id: "crystal", name: "水晶星球", color: "#8a7dff", accent: "#c9f2ff", resource: "奇異物質", ring: "無環", desc: "水晶柱從地表拔地而起，折射出夢幻光芒。" },
+  { id: "toxic", name: "毒霧星球", color: "#7fae3f", accent: "#b46be8", resource: "反物質微粒", ring: "無環", desc: "黃綠色毒霧與紫色雲層翻騰，降落需要防護。" },
+  { id: "rocky", name: "岩石星球", color: "#9a8d7d", accent: "#5f554a", resource: "鐵礦", ring: "無環", desc: "隕石坑與岩層交錯的荒涼岩石世界。" },
+  { id: "blackhole", name: "黑洞", color: "#05050a", accent: "#ff8a3c", resource: "奇異物質", ring: "吸積盤", desc: "光也逃不出去的黑洞，周圍是高溫吸積盤與被扭曲的星光。" },
+] as const;
+const styleOf = (id: string | null | undefined) =>
+  PLANET_STYLES.find((s) => s.id === id) ?? PLANET_STYLES[9];
+/** Infer a style from legacy free-text planet types (望舒星 etc.). */
+function styleFromText(text: string): string {
+  if (/冰|雪|凍/.test(text)) return "ice";
+  if (/海洋|大海/.test(text)) return "ocean";
+  if (/沙漠|乾/.test(text)) return "desert";
+  if (/七彩|彩虹|礦物/.test(text)) return "rainbow";
+  if (/熔岩|火山/.test(text)) return "lava";
+  if (/森林|叢林|綠/.test(text)) return "forest";
+  if (/氣態|巨行星/.test(text)) return "gas";
+  if (/水晶|晶體/.test(text)) return "crystal";
+  if (/毒|霧/.test(text)) return "toxic";
+  if (/黑洞/.test(text)) return "blackhole";
+  return "rocky";
+}
+const DEST_STYLE: Record<string, string> = {
+  earth: "ocean", moon: "rocky", mars: "desert", belt: "rocky",
+  jupiter: "gas", saturn: "gas", kuiper: "ice", oort: "ice",
+  proxima: "lava", galactic: "blackhole",
+};
+
 export const TECHS = [
   { id: "shield", name: "能量防護罩", desc: "抵擋太空風暴與外星人反擊，座艙戰鬥時反擊傷害大幅減少。", cost: { rareMetal: 2, parts: 20 } },
   { id: "armor", name: "強化船體裝甲", desc: "以裝甲板與鐵礦加固船體。", cost: { armorplate: 3, iron: 4 } },
@@ -169,11 +208,26 @@ export const WEAPONS = [
     desc: "連發低傷：冷卻 0.8 秒、每發耗電力 5，需先研發雷射武器。",
   },
   {
+    id: "ki", name: "氣功波", requiresTech: "laser", ammoResource: "power",
+    ammoCost: 18, cooldownMs: 1800, radius: 0.17, bodyRadius: 0.36,
+    damageWeak: 55, damageCritical: 85, damageGraze: 18,
+    desc: "蓄力粗大光束：冷卻 1.8 秒、每發耗電力 18，需先研發雷射武器；光束最粗、命中半徑寬。",
+  },
+  {
     id: "missile", name: "飛彈", requiresTech: "", ammoResource: "missiles",
     ammoCost: 1, cooldownMs: 2500, radius: 0.19, bodyRadius: 0.34,
     damageWeak: 65, damageCritical: 100, damageGraze: 30,
     desc: "高傷範圍：冷卻 2.5 秒、每發耗飛彈 1 枚（數量有限）；研發飛彈發射系統後命中半徑與傷害提升。",
   },
+] as const;
+// Cockpit beam colors (saved in mission state). Rainbow cycles hues.
+export const BEAM_COLORS = [
+  { id: "blue", name: "藍色氣功", core: "#bfe9ff", mid: "#2f9dff", edge: "#1450c8" },
+  { id: "red", name: "紅色烈焰", core: "#ffe1d6", mid: "#ff4d3c", edge: "#a80f1e" },
+  { id: "gold", name: "金色超級", core: "#fff6bf", mid: "#ffd23c", edge: "#e07b00" },
+  { id: "purple", name: "紫色魔貫", core: "#f3d9ff", mid: "#a64dff", edge: "#5b1ea8" },
+  { id: "green", name: "綠色翡翠", core: "#dcffd9", mid: "#35e065", edge: "#0d7a3c" },
+  { id: "rainbow", name: "七彩虹光", core: "#ffffff", mid: "#ff6be8", edge: "#2f9dff" },
 ] as const;
 export const MAX_TEMPORARY_CREW = 3;
 export const WEIGHT_LIMIT_KG = 2200;
@@ -202,7 +256,22 @@ type EarthNews = {
   id: string; date: string; title: string; summary: string;
   source: string; url: string; receivedAt: number;
 };
-type Planet = { id: string; name: string; type: string; desc: string; resource: string; color: string };
+type Planet = {
+  id: string; name: string; type: string; desc: string; resource: string; color: string;
+  // v9: random style revealed after exploration/scan.
+  style?: string; accent?: string; diameterKm?: number; ring?: string;
+  exploredAt?: number | null; source?: string;
+};
+// v9 explored-bodies list: the only bodies whose details (surface, size,
+// resource, record) are shown. Everything else stays a silhouette on the
+// integrated map until arrived at, landed on, or scanned.
+type ExploredBody = {
+  id: string; name: string;
+  kind: "destination" | "planet" | "asteroid" | "discovered" | "blackhole";
+  style: string; type: string; desc: string; resource: string;
+  color: string; accent: string; diameterKm: number; ring: string;
+  source: string; exploredAt: number | null; note: string;
+};
 type GameEvent = {
   id: string; kind: string; title: string; desc: string; createdAt?: number; deadlineAt?: number;
   // v7 alien aiming: weak-point centre in 0..1 panel coordinates + shots.
@@ -213,6 +282,10 @@ type GameEvent = {
   enemyHp?: number; enemyMaxHp?: number;
   weakPointVel?: { x: number; y: number }; weakPointAt?: number;
   cooldownUntil?: number;
+  // v9 encounter body: a random-style planet (style hidden until docking)
+  // or a black hole passing by (name/style shown as the warning).
+  bodyName?: string; bodyStyle?: string; bodyColor?: string; bodyAccent?: string;
+  bodyDiameterKm?: number; bodyResource?: string; bodyDesc?: string;
 };
 // One greenhouse plot. growthSec accumulates crew game-seconds in advance();
 // mature when growthSec >= crop.growDays * 86400.
@@ -253,6 +326,16 @@ type State = {
   currentId: string;
   leg: { fromId: string; toId: string; distanceKm: number; traveledKm: number; departedAt: number } | null;
   discovered: Planet[];
+  // v9: explored list + one-time backfill from the mission record.
+  exploredBodies: ExploredBody[];
+  exploredBackfilled: boolean;
+  flightPath: FlightPathPoint[];
+  treasures: TreasurePoint[];
+  shipLateral: number; // -1..1 offset from planned route (joystick)
+  deviationCount: number;
+  treasureCollectedCount: number;
+  nextTreasureAt: number;
+  beamColor: string;
   pendingEvent: GameEvent | null;
   eventFlags: string[];
   earthGameSec: number;
@@ -298,6 +381,27 @@ type State = {
   earthNews: EarthNews[];
 };
 
+// v9 flight path + treasures + joystick deviation. A path point is tied to
+// a leg (from->to anchors on the map) at a fraction along it, with a
+// lateral offset (-1 left .. 1 right of the planned route), so the same
+// history renders on every map layer. segment = how the ship travelled
+// INTO this point: planned (original route), actual (flown), deviation.
+type FlightPathPoint = {
+  id: string; at: number | null;
+  kind: "depart" | "waypoint" | "deviation" | "treasure" | "event" | "arrival" | "rescue" | "hero" | "blackhole" | "exploration";
+  label: string; detail: string;
+  legFrom: string; legTo: string; frac: number; lateral: number;
+  segment: "planned" | "actual" | "deviation";
+};
+type TreasurePoint = {
+  id: string; name: string;
+  kind: "supply" | "rare" | "element" | "hero";
+  icon: string; label: string;
+  legFrom: string; legTo: string; frac: number; lateral: number;
+  status: "available" | "collected" | "missed";
+  spawnedAt: number; resolvedAt: number | null;
+  rewardText: string;
+};
 type CrewOsTag = "normal" | "funny" | "argument" | "important";
 type CrewOsEntry = {
   id: string;
@@ -318,7 +422,7 @@ const CREW_OS_RECENT = 20;
 // Bump when the state shape grows. loadState merges stored JSON over
 // freshState defaults, so missing fields from older saves get defaults,
 // unknown fields are preserved untouched, and no save ever needs a reset.
-const STATE_VERSION = 8;
+const STATE_VERSION = 9;
 // Real-time window to answer a hazard event (asteroid etc.) before the
 // ship auto-bypasses it. Stored as an absolute deadline timestamp so a
 // frozen/backgrounded client or an offline return still resolves it.
@@ -340,6 +444,15 @@ function freshState(now: number): State {
     currentId: "earth",
     leg: null,
     discovered: [],
+    exploredBodies: [],
+    exploredBackfilled: false,
+    flightPath: [],
+    treasures: [],
+    shipLateral: 0,
+    deviationCount: 0,
+    treasureCollectedCount: 0,
+    nextTreasureAt: 0,
+    beamColor: "blue",
     pendingEvent: null,
     eventFlags: [],
     earthGameSec: 0,
@@ -449,6 +562,288 @@ function deductCost(s: State, cost: Record<string, number>): void {
   for (const [k, v] of Object.entries(cost)) s.resources[k] = res(s, k) - v;
 }
 
+/** Roll a random planet style (never blackhole for a planet body). */
+function randomStyle(s: State, kinds?: string[]): (typeof PLANET_STYLES)[number] {
+  const pool = PLANET_STYLES.filter((st) => st.id !== "blackhole" && (!kinds || kinds.includes(st.id)));
+  return pool[Math.floor(rng(s) * pool.length)] ?? PLANET_STYLES[0];
+}
+function hashName(name: string): number {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) | 0;
+  return Math.abs(h);
+}
+/** Add/update an explored body. Dedupe by id, then by name; earliest
+ *  exploredAt wins, the newest note is kept for review. */
+function upsertExplored(s: State, entry: ExploredBody): boolean {
+  const existing = s.exploredBodies.find((b) => b.id === entry.id || b.name === entry.name);
+  if (existing) {
+    // Reconcile style/type/description so a body's revealed style always
+    // matches its recorded type (e.g. 望舒星 stays 冰封, not ocean).
+    if (entry.kind === "discovered" || existing.style !== entry.style) {
+      existing.style = entry.style;
+      existing.type = entry.type;
+      existing.desc = entry.desc;
+      existing.color = entry.color;
+      existing.accent = entry.accent;
+      existing.resource = entry.resource || existing.resource;
+      existing.ring = entry.ring;
+    }
+    existing.note = entry.note || existing.note;
+    if (existing.exploredAt === null) existing.exploredAt = entry.exploredAt;
+    if (!existing.desc) existing.desc = entry.desc;
+    return false;
+  }
+  s.exploredBodies = [...s.exploredBodies, entry].slice(-60);
+  return true;
+}
+function exploredFromDestination(id: string, source: string, now: number | null, note: string): ExploredBody {
+  const dest = DESTINATIONS.find((d) => d.id === id) ?? DESTINATIONS[0];
+  const planet = PLANETS.find((pl) => pl.id === id);
+  const style = styleOf(DEST_STYLE[id]);
+  return {
+    id: dest.id,
+    name: planet?.name ?? dest.name,
+    kind: id === "galactic" ? "blackhole" : "destination",
+    style: style.id,
+    type: planet?.type ?? dest.bodyType,
+    desc: planet?.features ?? dest.desc,
+    resource: dest.mineName,
+    color: planet?.color ?? dest.color,
+    accent: planet?.accent ?? style.accent,
+    diameterKm: planet?.diameterKm ?? dest.diameterKm,
+    ring: planet?.ring ?? dest.ring,
+    source, exploredAt: now, note,
+  };
+}
+function exploredFromPlanet(p: Planet, source: string, now: number | null, note: string): ExploredBody {
+  const style = styleOf(p.style ?? (styleFromText(p.type) !== "rocky" ? styleFromText(p.type) : styleFromText(p.desc)));
+  return {
+    id: p.id, name: p.name, kind: "discovered", style: style.id,
+    type: p.type || style.name, desc: p.desc || style.desc,
+    resource: p.resource || style.resource,
+    color: p.color || style.color, accent: p.accent ?? style.accent,
+    diameterKm: p.diameterKm ?? 6000 + (hashName(p.name) % 24000),
+    ring: p.ring ?? style.ring, source, exploredAt: p.exploredAt ?? now, note,
+  };
+}
+function exploredFromTask(task: ExplorationTask, source: string, now: number | null, note: string): ExploredBody {
+  const clean = task.sourceName.replace(/^小星球「|」$/g, "");
+  const style = styleOf(task.bodyStyle ?? PLANET_STYLES[hashName(task.sourceName) % 10]?.id);
+  return {
+    id: `body-${hashName(task.sourceName)}`,
+    name: task.sourceKind === "planet" ? clean : task.sourceName,
+    kind: task.sourceKind === "planet" ? "planet" : "asteroid",
+    style: style.id,
+    type: task.sourceKind === "planet" ? style.name : `小行星・${style.name}地表`,
+    desc: task.bodyDesc ?? style.desc,
+    resource: task.bodyResource ?? style.resource,
+    color: task.bodyColor ?? style.color,
+    accent: task.bodyAccent ?? style.accent,
+    diameterKm: task.bodyDiameterKm ?? (task.sourceKind === "planet" ? 4000 + (hashName(task.sourceName) % 20000) : 2 + (hashName(task.sourceName) % 40)),
+    ring: style.ring, source, exploredAt: now, note,
+  };
+}
+/** Backfill the explored list from current state (sync part): Earth by
+ *  default, the Moon and any destination already departed/arrived at,
+ *  scanned planets, landed exploration bodies, and bases. The mission
+ *  record (commits) part runs once in tick(). Never invents a visit. */
+function ensureExplored(s: State, now: number): void {
+  if (!Array.isArray(s.exploredBodies)) s.exploredBodies = [];
+  upsertExplored(s, exploredFromDestination("earth", "任務起點（預設）", s.launchedAt, "台北發射場，任務的家。"));
+  if (s.phase === "arrived" && s.currentId !== "earth") {
+    upsertExplored(s, exploredFromDestination(s.currentId, "抵達停靠", null, `目前停靠在${destOf(s.currentId).name}。`));
+  }
+  if (s.leg) {
+    upsertExplored(s, exploredFromDestination(s.leg.fromId, "曾停靠出發", null, `已從${destOf(s.leg.fromId).name}出發，航向${destOf(s.leg.toId).name}。`));
+  }
+  // Moon evidence: departed/arrived there (above), or helium-3 aboard.
+  if ((s.elements.he3 ?? 0) > 0 || s.tech.includes("fusionEngine")) {
+    upsertExplored(s, exploredFromDestination("moon", "已探險", null, "月球已去過，月壤氦-3 是核融合燃料。"));
+  }
+  for (const p of s.discovered) {
+    upsertExplored(s, exploredFromPlanet(p, "掃描發現", p.exploredAt ?? null, "掃描發現後登錄，細節已解鎖。"));
+  }
+  for (const task of s.explorationTasks) {
+    if (task.status === "active") {
+      upsertExplored(s, exploredFromTask(task, "降落探險", task.startedAt, `正在${task.sourceName}探險解謎。`));
+    }
+  }
+  for (const base of s.bases) {
+    if (base.locationId) {
+      upsertExplored(s, exploredFromDestination(base.locationId, "建立基地", base.establishedAt, `基地：${base.name}。`));
+    } else {
+      const style = styleOf(PLANET_STYLES[hashName(base.sourceName) % 10]?.id);
+      upsertExplored(s, {
+        id: `body-${hashName(base.sourceName)}`,
+        name: base.sourceName.replace(/^小星球「|」$/g, ""),
+        kind: base.sourceName.includes("小行星") ? "asteroid" : "planet",
+        style: style.id, type: style.name, desc: style.desc, resource: style.resource,
+        color: style.color, accent: style.accent,
+        diameterKm: 4000 + (hashName(base.sourceName) % 20000), ring: style.ring,
+        source: "建立基地", exploredAt: base.establishedAt, note: `基地：${base.name}。`,
+      });
+    }
+  }
+}
+
+function legFrac(s: State): number {
+  return s.leg ? clamp(s.leg.traveledKm / Math.max(1, s.leg.distanceKm), 0, 1) : 0;
+}
+function addPathPoint(s: State, point: Omit<FlightPathPoint, "id">): void {
+  const id = `path-${point.at ?? 0}-${s.flightPath.length}-${hashName(point.label)}`;
+  if (s.flightPath.some((x) => x.id === id)) return;
+  s.flightPath = [...s.flightPath, { ...point, id }].slice(-160);
+}
+/** Record where the ship is right now on its leg (or docked). */
+function pathHere(
+  s: State, kind: FlightPathPoint["kind"], label: string, detail: string,
+  segment: FlightPathPoint["segment"], now: number,
+): void {
+  if (s.leg) {
+    addPathPoint(s, {
+      at: now, kind, label, detail,
+      legFrom: s.leg.fromId, legTo: s.leg.toId,
+      frac: legFrac(s), lateral: s.shipLateral, segment,
+    });
+  } else {
+    addPathPoint(s, {
+      at: now, kind, label, detail,
+      legFrom: s.currentId, legTo: s.currentId, frac: 0, lateral: 0, segment,
+    });
+  }
+}
+const TREASURE_KINDS = [
+  { kind: "supply" as const, icon: "📦", name: "漂流物資艙", label: "物資艙訊號" },
+  { kind: "rare" as const, icon: "💎", name: "稀有礦脈", label: "稀有礦訊號" },
+  { kind: "element" as const, icon: "🔮", name: "元素結晶", label: "元素訊號" },
+  { kind: "hero" as const, icon: "🦸", name: "英雄訊號", label: "英雄求救訊號" },
+];
+/** Spawn a treasure point ahead on the current leg, off to one side, so
+ *  collecting it means deliberately deviating with the joystick. */
+function spawnTreasure(s: State, now: number, aheadFrac?: number): TreasurePoint | null {
+  if (!s.leg || s.phase !== "traveling") return null;
+  if (s.treasures.some((x) => x.status === "available")) return null;
+  const frac = clamp(aheadFrac ?? legFrac(s) + 0.1 + rng(s) * 0.12, 0.03, 0.96);
+  if (frac <= legFrac(s) + 0.015) return null;
+  const def = TREASURE_KINDS[Math.floor(rng(s) * TREASURE_KINDS.length)] ?? TREASURE_KINDS[0]!;
+  const lateral = (rng(s) < 0.5 ? -1 : 1) * (0.45 + rng(s) * 0.4);
+  const treasure: TreasurePoint = {
+    id: `treasure-${now}-${Math.floor(rng(s) * 1e9)}`,
+    name: def.name, kind: def.kind, icon: def.icon, label: def.label,
+    legFrom: s.leg.fromId, legTo: s.leg.toId, frac, lateral,
+    status: "available", spawnedAt: now, resolvedAt: null, rewardText: "",
+  };
+  s.treasures = [...s.treasures, treasure].slice(-30);
+  return treasure;
+}
+function treasureReward(s: State, treasure: TreasurePoint): string {
+  switch (treasure.kind) {
+    case "supply": {
+      const food = 25 + Math.round(rng(s) * 25);
+      const water = 30 + Math.round(rng(s) * 30);
+      const parts = 6 + Math.round(rng(s) * 8);
+      s.resources.food = res(s, "food") + food;
+      s.resources.water = res(s, "water") + water;
+      s.resources.parts = res(s, "parts") + parts;
+      return `食物 +${food}、飲用水 +${water}、零件 +${parts}`;
+    }
+    case "rare": {
+      const amt = 2 + Math.floor(rng(s) * 3);
+      s.elements.rareMetal = elem(s, "rareMetal") + amt;
+      s.resources.parts = res(s, "parts") + 10;
+      return `稀有金屬 +${amt}、零件 +10`;
+    }
+    case "element": {
+      const pool = ["he3", "ice", "iron", "antimatter"] as const;
+      const key = pool[Math.floor(rng(s) * pool.length)] ?? "ice";
+      const names: Record<string, string> = { he3: "氦-3", ice: "水冰", iron: "鐵礦", antimatter: "反物質" };
+      const amt = 2 + Math.floor(rng(s) * 3);
+      s.elements[key] = elem(s, key) + amt;
+      return `${names[key]} +${amt}`;
+    }
+    case "hero": {
+      for (const c of aliveCrew(s)) c.morale = clamp(c.morale + 12, 0, 100);
+      // The signal pinpoints a hero: guarantee an offer on the next task.
+      const task = s.explorationTasks.find((x) => x.status === "offered" || x.status === "active");
+      if (task && !task.heroOffer) {
+        const offer = makeHeroOffer(s);
+        if (offer) task.heroOffer = offer;
+      }
+      return "船員心情 +12，英雄位置已標定（下一個探險任務會有英雄等待邀請）";
+    }
+  }
+}
+/** Collect/miss check for the available treasure as the ship passes it. */
+function resolveTreasurePass(s: State, now: number, commits: string[]): void {
+  if (!s.leg) return;
+  const treasure = s.treasures.find((x) => x.status === "available" && x.legFrom === s.leg!.fromId && x.legTo === s.leg!.toId);
+  if (!treasure) return;
+  const frac = legFrac(s);
+  const close = Math.abs(s.shipLateral - treasure.lateral) <= 0.28;
+  if (frac >= treasure.frac - 0.02 && close) {
+    treasure.status = "collected";
+    treasure.resolvedAt = now;
+    treasure.rewardText = treasureReward(s, treasure);
+    s.treasureCollectedCount += 1;
+    const msg = `🎁 偏航取得寶物：${treasure.icon}${treasure.name}（${treasure.rewardText}）。搖桿偏航靠近寶物點成功，飛船自動修正回原航線。`;
+    s.lastSummary = msg;
+    commits.push(msg);
+    addPathPoint(s, {
+      at: now, kind: "treasure", label: `🎁 取得${treasure.name}`,
+      detail: `${msg}偏航原因：追蹤${treasure.label}。`,
+      legFrom: treasure.legFrom, legTo: treasure.legTo,
+      frac: treasure.frac, lateral: treasure.lateral, segment: "deviation",
+    });
+  } else if (frac > treasure.frac + 0.04) {
+    treasure.status = "missed";
+    treasure.resolvedAt = now;
+    const msg = `錯過寶物：${treasure.icon}${treasure.name}已落在航線後方（偏航位置不夠靠近）。下次看到寶物點，用座艙搖桿往${treasure.lateral < 0 ? "左" : "右"}偏航靠近。`;
+    commits.push(msg);
+    addPathPoint(s, {
+      at: now, kind: "treasure", label: `錯過${treasure.name}`,
+      detail: msg, legFrom: treasure.legFrom, legTo: treasure.legTo,
+      frac: treasure.frac, lateral: treasure.lateral, segment: "deviation",
+    });
+  }
+}
+
+/** Backfill the flown path for older saves from what state proves:
+ *  Taipei launch -> Moon (if explored) -> current leg/position. The
+ *  commit-record pass in tick() adds dated event markers on top. */
+function ensureFlightPath(s: State): void {
+  if (!Array.isArray(s.flightPath)) s.flightPath = [];
+  if (!Array.isArray(s.treasures)) s.treasures = [];
+  if (typeof s.shipLateral !== "number") s.shipLateral = 0;
+  if (s.phase === "prelaunch" || s.flightPath.length > 0) return;
+  addPathPoint(s, {
+    at: s.launchedAt, kind: "depart", label: "🚀 台北發射",
+    detail: "從地球・台北升空，飛行路徑從這裡開始記錄。",
+    legFrom: "earth", legTo: "moon", frac: 0, lateral: 0, segment: "actual",
+  });
+  const moonExplored = s.exploredBodies.some((b) => b.id === "moon");
+  if (moonExplored && (s.leg?.fromId === "moon" || (s.currentId !== "earth" && s.currentId !== "moon"))) {
+    addPathPoint(s, {
+      at: null, kind: "arrival", label: "🌙 抵達月球",
+      detail: "依既有任務紀錄補畫：已探險月球後再出發前往下一站。",
+      legFrom: "earth", legTo: "moon", frac: 1, lateral: 0, segment: "actual",
+    });
+  }
+  if (s.leg) {
+    addPathPoint(s, {
+      at: s.leg.departedAt, kind: "depart",
+      label: `出發：${destOf(s.leg.fromId).name} → ${destOf(s.leg.toId).name}`,
+      detail: "原定航線以虛線呈現，實際飛行路徑以實線呈現，偏航段以橘色呈現。",
+      legFrom: s.leg.fromId, legTo: s.leg.toId, frac: 0, lateral: 0, segment: "actual",
+    });
+  } else if (s.currentId !== "earth") {
+    addPathPoint(s, {
+      at: null, kind: "arrival", label: `抵達${destOf(s.currentId).name}`,
+      detail: "目前停靠位置（依既有進度補畫）。",
+      legFrom: s.currentId, legTo: s.currentId, frac: 0, lateral: 0, segment: "actual",
+    });
+  }
+}
+
 /** Encounter: a nearby asteroid / small planet becomes an exploration task
  *  with a 1-hour landing window. Distinct from hazard events — travel never
  *  waits for it, and missing the window only queues it at half reward. */
@@ -464,10 +859,22 @@ function spawnExploration(s: State, now: number): string {
     const code = ASTEROID_CODES[Math.floor(rng(s) * ASTEROID_CODES.length)] ?? "XK";
     sourceName = `小行星 2026-${code}${1 + Math.floor(rng(s) * 89)}`;
   }
+  const knownPlanet = isPlanet ? s.discovered.find((d) => sourceName.includes(d.name)) : undefined;
+  const bodyStyle = knownPlanet
+    ? styleOf(knownPlanet.style ?? (styleFromText(knownPlanet.type) !== "rocky" ? styleFromText(knownPlanet.type) : styleFromText(knownPlanet.desc)))
+    : isPlanet
+      ? randomStyle(s)
+      : randomStyle(s, ["rocky", "ice", "crystal", "rainbow", "lava", "desert"]);
   const task: ExplorationTask = {
     id: `exp-${now}-${Math.floor(rng(s) * 1e9)}`,
     sourceKind: isPlanet ? "planet" : "asteroid",
     sourceName,
+    bodyStyle: bodyStyle.id,
+    bodyColor: knownPlanet?.color ?? bodyStyle.color,
+    bodyAccent: knownPlanet?.accent ?? bodyStyle.accent,
+    bodyDiameterKm: knownPlanet?.diameterKm ?? (isPlanet ? 3500 + Math.round(rng(s) * 42000) : 2 + Math.round(rng(s) * 60)),
+    bodyResource: knownPlanet?.resource ?? bodyStyle.resource,
+    bodyDesc: knownPlanet?.desc ?? bodyStyle.desc,
     createdAt: now,
     deadlineAt: now + EXPLORATION_WINDOW_MS,
     status: "offered",
@@ -487,7 +894,7 @@ function spawnExploration(s: State, now: number): string {
   s.explorationTasks = [...s.explorationTasks, task].slice(-12);
   s.nextExplorationAt = now + Math.round((3 + rng(s) * 3) * 3600_000);
   const hero = task.heroOffer ? heroOf(task.heroOffer.heroId) : undefined;
-  return `偵測到${sourceName}！1 小時內降落探險（數迴解謎）可得完整物資，逾時會自動存入待處理探險任務、物資減半。航行不會因此停下。` +
+  return `偵測到${sourceName}（尚未探險，地圖上只看得到剪影，降落後才揭曉風格與地表）！1 小時內降落探險（數迴解謎）可得完整物資，逾時會自動存入待處理探險任務、物資減半。航行不會因此停下。` +
     (hero ? `另外，${hero.name}也在那裡，可以邀請他／她上船幫忙（邀請機會會隨任務暫存，不會因逾時消失）。` : "");
 }
 
@@ -765,6 +1172,19 @@ function advance(s: State, now: number): string[] {
     const fuelCost = Math.min(30, Math.max(0, res(s, "fuel")));
     s.resources.fuel = res(s, "fuel") - fuelCost;
     if (s.leg) s.leg.traveledKm = Math.max(0, s.leg.traveledKm - s.leg.distanceKm * 0.03);
+    if (ev.kind === "blackhole") {
+      upsertExplored(s, {
+        id: `blackhole-${hashName(ev.bodyName ?? ev.id)}`,
+        name: ev.bodyName ?? "未命名黑洞", kind: "blackhole", style: "blackhole",
+        type: "黑洞", desc: ev.bodyDesc ?? styleOf("blackhole").desc,
+        resource: "奇異物質", color: "#05050a", accent: "#ff8a3c",
+        diameterKm: ev.bodyDiameterKm ?? 0, ring: "吸積盤",
+        source: "從旁經過（自動繞行）", exploredAt: now,
+        note: "逾時未回應，飛船自動繞過黑洞引力範圍，航行繼續。",
+      });
+      pathHere(s, "blackhole", `🕳 繞過${ev.bodyName ?? "黑洞"}`,
+        "偏航原因：黑洞引力警告，逾時未回應自動繞行。", "deviation", now);
+    }
     s.pendingEvent = null;
     travelGameSec = s.waitingForRescue ? 0 : Math.min(gameSec, ((now - eventDeadline) / 1000) * s.speed);
     const msg = `逾時未回應，自動繞過「${ev.title}」${fuelCost > 0 ? `，消耗 ${fuelCost} 燃料` : "（燃料不足，靠慣性滑行繞過）"}，航行繼續。`;
@@ -865,7 +1285,27 @@ function advance(s: State, now: number): string[] {
   }
 
   if (s.phase === "traveling" && s.leg && !s.pendingEvent && travelGameSec > 0) {
+    const prevFrac = legFrac(s);
     s.leg.traveledKm += engine.speedKmS * fx.speedFactor * travelGameSec;
+    const nowFrac = legFrac(s);
+    // Joystick deviation auto-corrects back toward the planned route as
+    // the ship flies on, forming a visible deviation segment on the path.
+    if (s.shipLateral !== 0) {
+      s.shipLateral *= Math.max(0, 1 - (nowFrac - prevFrac) * 1.1);
+      if (Math.abs(s.shipLateral) < 0.02) s.shipLateral = 0;
+    }
+    // Treasure points appear ahead off-route; steer to collect them.
+    if (now >= (s.nextTreasureAt ?? 0) && nowFrac < 0.92) {
+      const spawned = spawnTreasure(s, now);
+      if (spawned) {
+        s.nextTreasureAt = now + 45 * 60_000;
+        commits.push(`寶物點出現：${spawned.icon}${spawned.name}在航線${spawned.lateral < 0 ? "左" : "右"}前方（${destOf(s.leg.fromId).name} → ${destOf(s.leg.toId).name} 約 ${Math.round(spawned.frac * 100)}% 處），到座艙用搖桿偏航靠近即可取得`);
+        if (realElapsed <= 600) {
+          s.lastSummary = `🎁 前方航線${spawned.lateral < 0 ? "左" : "右"}側出現${spawned.icon}${spawned.name}！到座艙用搖桿往${spawned.lateral < 0 ? "左" : "右"}偏航靠近，經過時即可取得（偏航耗少量燃料、稍微拉長航程，之後自動修正回航線）。`;
+        }
+      }
+    }
+    resolveTreasurePass(s, now, commits);
     const frac = s.leg.traveledKm / s.leg.distanceKm;
     for (const threshold of [0.25, 0.5, 0.75]) {
       const flag = `${s.leg.fromId}->${s.leg.toId}@${threshold}`;
@@ -873,8 +1313,28 @@ function advance(s: State, now: number): string[] {
         s.eventFlags.push(flag);
         if (rng(s) < 0.6 && frac < 1) {
           const ev = EVENT_POOL[Math.floor(rng(s) * EVENT_POOL.length)] ?? { kind: "storm", title: "太空風暴來襲", desc: "高能粒子撲向火箭。" };
+          const encounterStyle = ev.kind === "planet" ? randomStyle(s) : styleOf("blackhole");
+          const encounterName = ev.kind === "blackhole"
+            ? `黑洞「${["吞星", "暗潮", "夜淵", "引力井", "星塵墓"][Math.floor(rng(s) * 5)] ?? "暗潮"}」`
+            : ev.kind === "planet"
+              ? `${["望舒", "星野", "雲海", "琉璃", "霜華", "金砂", "霧島", "虹橋"][Math.floor(rng(s) * 8)] ?? "星野"}星`
+              : undefined;
           s.pendingEvent = {
-            id: flag, kind: ev.kind, title: ev.title, desc: ev.desc, createdAt: now, deadlineAt: now + EVENT_RESPONSE_MS,
+            id: flag, kind: ev.kind, title: ev.title,
+            desc: ev.kind === "blackhole"
+              ? `${encounterName}就在航線旁邊：吸積盤發出橘色光環，星光被引力扭曲。繞行最安全，加速逃離燒燃料，靠近觀測可能借引力彈弓加速，但靠太近會傷船體。逾時未回應會自動繞過，不會卡死航行。`
+              : ev.kind === "planet"
+                ? `感測器掃到未登錄行星「${encounterName}」，地圖上只看得到剪影與問號；停靠探險後才會揭曉它的風格、地表與資源，並加入已探險清單。`
+                : ev.desc,
+            createdAt: now, deadlineAt: now + EVENT_RESPONSE_MS,
+            ...(ev.kind === "blackhole" || ev.kind === "planet"
+              ? {
+                  bodyName: encounterName, bodyStyle: encounterStyle.id,
+                  bodyColor: encounterStyle.color, bodyAccent: encounterStyle.accent,
+                  bodyDiameterKm: ev.kind === "planet" ? 4000 + Math.round(rng(s) * 50000) : 0,
+                  bodyResource: encounterStyle.resource, bodyDesc: encounterStyle.desc,
+                }
+              : {}),
             ...(ev.kind === "aliens" || ev.kind === "alienCreature"
               ? {
                   weakPoint: { x: 0.25 + rng(s) * 0.5, y: 0.3 + rng(s) * 0.4 },
@@ -891,6 +1351,9 @@ function advance(s: State, now: number): string[] {
               : {}),
           };
           commits.push(`事件：${ev.title}（航程 ${Math.round(threshold * 100)}%）`);
+          pathHere(s, ev.kind === "blackhole" ? "blackhole" : "event",
+            ev.kind === "blackhole" ? `🕳 ${encounterName ?? "黑洞"}從旁經過` : `⚠ ${ev.title}`,
+            s.pendingEvent.desc, "actual", now);
           break;
         }
       }
@@ -900,7 +1363,14 @@ function advance(s: State, now: number): string[] {
       s.currentId = s.leg.toId;
       s.leg = null;
       s.phase = "arrived";
-      s.lastSummary = `已抵達${dest.name}！可以在此採礦、補給、研發，再決定下一站。`;
+      s.shipLateral = 0;
+      addPathPoint(s, {
+        at: now, kind: "arrival", label: `抵達${dest.name}`,
+        detail: `完成航段，抵達${dest.name}並加入已探險清單。`,
+        legFrom: dest.id, legTo: dest.id, frac: 0, lateral: 0, segment: "actual",
+      });
+      const addedExplored = upsertExplored(s, exploredFromDestination(dest.id, "抵達停靠", now, `抵達${dest.name}，細節已解鎖並加入已探險清單。`));
+      s.lastSummary = `已抵達${dest.name}！${addedExplored ? "已加入地圖的已探險清單，可點選查看細節。" : ""}可以在此採礦、補給、研發，再決定下一站。`;
       commits.push(`抵達 ${dest.name}`);
     }
   }
@@ -1011,6 +1481,38 @@ async function loadState(ctx: Ctx): Promise<State> {
   // v8: a legacy alien event gains HP / moving weak point / shot window so
   // the cockpit can fight it; the mission itself is untouched.
   if (merged.pendingEvent) ensureCombat(merged.pendingEvent, Date.now(), () => 0.5);
+  // v9: explored-bodies list. Older saves backfill from state + mission
+  // record (tick); unexplored planets stay silhouettes, nothing resets.
+  merged.exploredBodies = Array.isArray(parsed.exploredBodies) ? parsed.exploredBodies : [];
+  merged.exploredBackfilled = parsed.exploredBackfilled ?? false;
+  merged.discovered = (parsed.discovered ?? []).map((p) => {
+    const typeStyle = styleFromText(p.type);
+    const style = styleOf(typeStyle !== "rocky" ? typeStyle : p.style ?? styleFromText(p.desc));
+    return {
+      ...p, style: style.id, color: typeStyle !== "rocky" ? style.color : p.color, accent: style.accent,
+      diameterKm: p.diameterKm ?? 6000 + (hashName(p.name) % 24000),
+      ring: p.ring ?? style.ring, exploredAt: p.exploredAt ?? null, source: p.source ?? "掃描發現",
+    };
+  });
+  if (merged.pendingEvent && (merged.pendingEvent.kind === "blackhole" || merged.pendingEvent.kind === "planet") && !merged.pendingEvent.bodyName) {
+    const st = merged.pendingEvent.kind === "blackhole" ? styleOf("blackhole") : styleOf(PLANET_STYLES[hashName(merged.pendingEvent.id) % 10]?.id);
+    merged.pendingEvent.bodyName = merged.pendingEvent.kind === "blackhole" ? "黑洞「暗潮」" : "未登錄行星";
+    merged.pendingEvent.bodyStyle = st.id;
+    merged.pendingEvent.bodyColor = st.color;
+    merged.pendingEvent.bodyAccent = st.accent;
+    merged.pendingEvent.bodyDiameterKm = merged.pendingEvent.kind === "planet" ? 12000 : 0;
+    merged.pendingEvent.bodyResource = st.resource;
+    merged.pendingEvent.bodyDesc = st.desc;
+  }
+  merged.flightPath = Array.isArray(parsed.flightPath) ? parsed.flightPath : [];
+  merged.treasures = Array.isArray(parsed.treasures) ? parsed.treasures : [];
+  merged.shipLateral = typeof parsed.shipLateral === "number" ? clamp(parsed.shipLateral, -1, 1) : 0;
+  merged.deviationCount = parsed.deviationCount ?? 0;
+  merged.treasureCollectedCount = parsed.treasureCollectedCount ?? 0;
+  merged.nextTreasureAt = parsed.nextTreasureAt ?? 0;
+  merged.beamColor = BEAM_COLORS.some((c) => c.id === parsed.beamColor) ? parsed.beamColor! : "blue";
+  ensureExplored(merged, Date.now());
+  ensureFlightPath(merged);
   return merged;
 }
 
@@ -1031,8 +1533,78 @@ async function addCommit(ctx: Ctx, message: string, createdAtMs?: number): Promi
 }
 
 /** Load, advance by real time, persist, and record any advance commits. */
+/** One-time v9 backfill from the mission record: destinations arrived at,
+ *  planets scanned, and asteroid/small-planet bodies landed on or solved
+ *  in past exploration tasks all join the explored list with their record
+ *  date. Only what the log actually says — no invented visits. */
+async function backfillExploredFromRecord(ctx: Ctx, s: State): Promise<void> {
+  if (s.exploredBackfilled) return;
+  s.exploredBackfilled = true;
+  const db = ctx.db<typeof schema>();
+  const rows = await db.select().from(schema.commits).orderBy(desc(schema.commits.id)).limit(500);
+  for (const row of [...rows].reverse()) {
+    const at = row.createdAt.getTime();
+    const msg = row.message;
+    for (const dest of DESTINATIONS) {
+      if (msg.startsWith(`抵達 ${dest.name}`) || msg.startsWith(`抵達${dest.name}`)) {
+        upsertExplored(s, exploredFromDestination(dest.id, "任務紀錄・抵達", at, `任務紀錄：${msg}`));
+      }
+    }
+    const solved = msg.match(/數迴完成！(.+?)探險成功/);
+    const landed = msg.match(/^降落探險：(.+?)（/);
+    const sourceName = solved?.[1] ?? landed?.[1];
+    if (sourceName) {
+      const kind = sourceName.includes("小行星") ? "asteroid" as const : "planet" as const;
+      const pool = kind === "asteroid" ? ["rocky", "ice", "crystal", "rainbow", "lava", "desert"] : PLANET_STYLES.slice(0, 10).map((x) => x.id);
+      const style = styleOf(pool[hashName(sourceName) % pool.length]);
+      upsertExplored(s, {
+        id: `body-${hashName(sourceName)}`,
+        name: sourceName.replace(/^小星球「|」$/g, ""),
+        kind, style: style.id,
+        type: kind === "planet" ? style.name : `小行星・${style.name}地表`,
+        desc: style.desc, resource: style.resource,
+        color: style.color, accent: style.accent,
+        diameterKm: kind === "planet" ? 4000 + (hashName(sourceName) % 20000) : 2 + (hashName(sourceName) % 40),
+        ring: style.ring,
+        source: solved ? "任務紀錄・探險完成" : "任務紀錄・降落探險",
+        exploredAt: at, note: `任務紀錄：${msg.slice(0, 120)}`,
+      });
+    }
+    const scanned = msg.match(/^發現新行星：(.+?)（/);
+    if (scanned?.[1]) {
+      const p = s.discovered.find((d) => d.name === scanned[1]);
+      if (p) upsertExplored(s, exploredFromPlanet(p, "任務紀錄・掃描發現", at, `任務紀錄：${msg}`));
+    }
+    if (msg.includes("黑洞") && (msg.includes("自動繞過") || msg.includes("事件處理"))) {
+      upsertExplored(s, {
+        id: `blackhole-${hashName(msg)}`, name: "黑洞（曾從旁經過）", kind: "blackhole",
+        style: "blackhole", type: "黑洞", desc: styleOf("blackhole").desc,
+        resource: "奇異物質", color: "#05050a", accent: "#ff8a3c", diameterKm: 0,
+        ring: "吸積盤", source: "任務紀錄・從旁經過", exploredAt: at,
+        note: `任務紀錄：${msg.slice(0, 120)}`,
+      });
+    }
+    // Dated path markers from the record (exploration / hero / rescue /
+    // blackhole), placed on the leg the ship is on or last flew.
+    const legFrom = s.leg?.fromId ?? (s.exploredBodies.some((b) => b.id === "moon") ? "moon" : "earth");
+    const legTo = s.leg?.toId ?? s.currentId;
+    const marker = (kind: FlightPathPoint["kind"], label: string) =>
+      addPathPoint(s, {
+        at, kind, label, detail: `任務紀錄：${msg.slice(0, 140)}`,
+        legFrom, legTo, frac: 0.5, lateral: 0, segment: "actual",
+      });
+    if (msg.includes("數迴完成")) marker("exploration", "🪨 探險完成");
+    else if (msg.startsWith("邀請英雄")) marker("hero", "🦸 英雄加入");
+    else if (msg.startsWith("求救 SOS") || msg.includes("救援船抵達") || msg.includes("物資艙抵達")) marker("rescue", "🆘 求救／救援");
+    else if (msg.includes("黑洞")) marker("blackhole", "🕳 黑洞從旁經過");
+  }
+  ensureExplored(s, Date.now());
+  ensureFlightPath(s);
+}
+
 async function tick(ctx: Ctx): Promise<State> {
   const s = await loadState(ctx);
+  await backfillExploredFromRecord(ctx, s);
   const messages = advance(s, Date.now());
   await saveState(ctx, s);
   for (const m of messages) await addCommit(ctx, m);
@@ -1067,8 +1639,40 @@ const stateSchema = z.object({
     })
     .nullable(),
   discovered: z.array(
-    z.object({ id: z.string(), name: z.string(), type: z.string(), desc: z.string(), resource: z.string(), color: z.string() }),
+    z.object({
+      id: z.string(), name: z.string(), type: z.string(), desc: z.string(), resource: z.string(), color: z.string(),
+      style: z.string().optional(), accent: z.string().optional(), diameterKm: z.number().optional(),
+      ring: z.string().optional(), exploredAt: z.number().nullable().optional(), source: z.string().optional(),
+    }),
   ),
+  exploredBodies: z.array(z.object({
+    id: z.string(), name: z.string(),
+    kind: z.enum(["destination", "planet", "asteroid", "discovered", "blackhole"]),
+    style: z.string(), type: z.string(), desc: z.string(), resource: z.string(),
+    color: z.string(), accent: z.string(), diameterKm: z.number(), ring: z.string(),
+    source: z.string(), exploredAt: z.number().nullable(), note: z.string(),
+  })),
+  exploredBackfilled: z.boolean(),
+  flightPath: z.array(z.object({
+    id: z.string(), at: z.number().nullable(),
+    kind: z.enum(["depart", "waypoint", "deviation", "treasure", "event", "arrival", "rescue", "hero", "blackhole", "exploration"]),
+    label: z.string(), detail: z.string(),
+    legFrom: z.string(), legTo: z.string(), frac: z.number(), lateral: z.number(),
+    segment: z.enum(["planned", "actual", "deviation"]),
+  })),
+  treasures: z.array(z.object({
+    id: z.string(), name: z.string(),
+    kind: z.enum(["supply", "rare", "element", "hero"]),
+    icon: z.string(), label: z.string(),
+    legFrom: z.string(), legTo: z.string(), frac: z.number(), lateral: z.number(),
+    status: z.enum(["available", "collected", "missed"]),
+    spawnedAt: z.number(), resolvedAt: z.number().nullable(), rewardText: z.string(),
+  })),
+  shipLateral: z.number(),
+  deviationCount: z.number(),
+  treasureCollectedCount: z.number(),
+  nextTreasureAt: z.number(),
+  beamColor: z.string(),
   pendingEvent: z.object({
     id: z.string(), kind: z.string(), title: z.string(), desc: z.string(),
     createdAt: z.number().optional(), deadlineAt: z.number().optional(),
@@ -1077,6 +1681,10 @@ const stateSchema = z.object({
     enemyHp: z.number().optional(), enemyMaxHp: z.number().optional(),
     weakPointVel: z.object({ x: z.number(), y: z.number() }).optional(),
     weakPointAt: z.number().optional(), cooldownUntil: z.number().optional(),
+    bodyName: z.string().optional(), bodyStyle: z.string().optional(),
+    bodyColor: z.string().optional(), bodyAccent: z.string().optional(),
+    bodyDiameterKm: z.number().optional(), bodyResource: z.string().optional(),
+    bodyDesc: z.string().optional(),
   }).nullable(),
   eventFlags: z.array(z.string()),
   earthGameSec: z.number(),
@@ -1116,6 +1724,9 @@ const stateSchema = z.object({
       hintsUsed: z.number(),
       answerRevealed: z.boolean(),
       answerCostPaid: z.record(z.string(), z.number()).nullable(),
+      bodyStyle: z.string().optional(), bodyColor: z.string().optional(),
+      bodyAccent: z.string().optional(), bodyDiameterKm: z.number().optional(),
+      bodyResource: z.string().optional(), bodyDesc: z.string().optional(),
       heroOffer: z
         .object({
           heroId: z.string(),
@@ -1210,6 +1821,13 @@ const catalogSchema = z.object({
     ammoCost: z.number(), cooldownMs: z.number(), radius: z.number(), bodyRadius: z.number(),
     damageWeak: z.number(), damageCritical: z.number(), damageGraze: z.number(), desc: z.string(),
   })),
+  beamColors: z.array(z.object({
+    id: z.string(), name: z.string(), core: z.string(), mid: z.string(), edge: z.string(),
+  })),
+  planetStyles: z.array(z.object({
+    id: z.string(), name: z.string(), color: z.string(), accent: z.string(),
+    resource: z.string(), ring: z.string(), desc: z.string(),
+  })),
   explorationRewards: z.array(
     z.object({
       size: z.number(), food: z.number(), water: z.number(), parts: z.number(), seeds: z.number(),
@@ -1231,6 +1849,8 @@ const catalog = {
   maxTemporaryCrew: MAX_TEMPORARY_CREW,
   planets: PLANETS.map((pl) => ({ ...pl })),
   weapons: WEAPONS.map((w) => ({ ...w })),
+  beamColors: BEAM_COLORS.map((c) => ({ ...c })),
+  planetStyles: PLANET_STYLES.map((s) => ({ ...s })),
   explorationRewards: EXPLORATION_SIZES.map((size) => ({
     size,
     ...(EXPLORATION_REWARDS[size] ?? { food: 40, water: 50, parts: 8, seeds: 1 }),
@@ -1326,8 +1946,21 @@ export const Actions = {
         .sort((a, b) => b.entry.createdAt - a.entry.createdAt || b.i - a.i)
         .slice(0, CREW_OS_RECENT)
         .map(({ entry }) => entry);
+      // Unexplored bodies stay silhouettes: strip their rolled style /
+      // surface details from the client payload until landing/docking.
+      const publicState: State = {
+        ...s,
+        explorationTasks: s.explorationTasks.map((task) =>
+          task.status === "active"
+            ? task
+            : { ...task, bodyStyle: undefined, bodyColor: undefined, bodyAccent: undefined, bodyDiameterKm: undefined, bodyResource: undefined, bodyDesc: undefined },
+        ),
+        pendingEvent: s.pendingEvent && s.pendingEvent.kind === "planet"
+          ? { ...s.pendingEvent, bodyStyle: undefined, bodyColor: undefined, bodyAccent: undefined, bodyDiameterKm: undefined, bodyResource: undefined, bodyDesc: undefined }
+          : s.pendingEvent,
+      };
       return {
-        state: s,
+        state: publicState,
         catalog,
         commits: rows.map((r) => ({ hash: r.hash, message: r.message, createdAt: r.createdAt.getTime() })),
         crewOs,
@@ -1513,6 +2146,13 @@ export const Actions = {
       s.shipGeneration = 1;
       s.engineId = engine.id;
       s.resources = resources;
+      s.exploredBodies = [exploredFromDestination("earth", "任務起點（預設）", now, "台北發射場，任務的家。")];
+      s.flightPath = [];
+      addPathPoint(s, {
+        at: now, kind: "depart", label: "🚀 台北發射",
+        detail: "從地球・台北升空，飛行路徑從這裡開始記錄。",
+        legFrom: "earth", legTo: "moon", frac: 0, lateral: 0, segment: "actual",
+      });
       s.lastSummary = `火箭已從台北升空，進入地球軌道。${args.crew.length} 名船員、${engine.name}、總重 ${weight} kg。下令航向月球吧！`;
       await saveState(ctx, s);
       await addCommit(ctx, `發射：台北升空，${args.crew.length} 名船員，${engine.name}，總重 ${weight} kg`);
@@ -1537,9 +2177,18 @@ export const Actions = {
       const from = destOf(s.currentId);
       const distanceKm = Math.max(Math.abs(dest.distFromEarthKm - from.distFromEarthKm), 100_000);
       const travelGameSec = distanceKm / (engineOf(s.engineId).speedKmS * heroEffects(s).speedFactor);
-      s.leg = { fromId: s.currentId, toId: dest.id, distanceKm, traveledKm: 0, departedAt: Date.now() };
+      const fromId = s.currentId;
+      s.leg = { fromId, toId: dest.id, distanceKm, traveledKm: 0, departedAt: Date.now() };
       s.phase = "traveling";
       s.pendingEvent = null;
+      s.shipLateral = 0;
+      s.nextTreasureAt = Math.min(s.nextTreasureAt || Date.now(), Date.now());
+      upsertExplored(s, exploredFromDestination(fromId, "曾停靠出發", null, `已從${from.name}出發。`));
+      addPathPoint(s, {
+        at: Date.now(), kind: "depart", label: `出發：${from.name} → ${dest.name}`,
+        detail: `原定航線 ${from.name} → ${dest.name}（虛線）；實際路徑（實線）與偏航段（橘色）會記錄在飛行路徑圖上。`,
+        legFrom: fromId, legTo: dest.id, frac: 0, lateral: 0, segment: "actual",
+      });
       s.lastSummary = `已離開${from.name}，航向${dest.name}。距離約 ${Math.round(distanceKm).toLocaleString()} km，以${engineOf(s.engineId).name}${heroPresent(s, "ironman") ? "（鋼鐵人加速 +25%）" : ""}需約 ${(travelGameSec / 86400).toFixed(1)} 個遊戲日。`;
       await saveState(ctx, s);
       await addCommit(ctx, `航向 ${dest.name}（${Math.round(distanceKm).toLocaleString()} km）`);
@@ -1565,8 +2214,8 @@ export const Actions = {
   }),
 
   resolveEvent: defineAction({
-    description: "處理航行事件：繞行、迎戰、逃離或停靠補給；逾時未回應會自動繞過。",
-    request: z.object({ token: tokenField, choice: z.enum(["detour", "fight", "flee", "dock", "pay"]) }),
+    description: "處理航行事件：繞行、迎戰、逃離、停靠補給，或黑洞事件的靠近觀測（引力彈弓機會但傷船體）；逾時未回應會自動繞過，不卡航行。",
+    request: z.object({ token: tokenField, choice: z.enum(["detour", "fight", "flee", "dock", "pay", "approach"]) }),
     response: z.object({ ok: z.boolean(), message: z.string() }),
     async handler(ctx, args) {
       await requireControl(ctx, args.token);
@@ -1577,20 +2226,43 @@ export const Actions = {
       const armored = s.tech.includes("armor");
       const defense = (shielded ? 0.45 : 1) * (armored ? 0.6 : 1) * (heroPresent(s, "thor") ? 0.5 : 1);
       let message = "";
-      if (args.choice === "detour") {
+      if (args.choice === "approach") {
+        if (ev.kind !== "blackhole") throw new Error("只有黑洞事件可以靠近觀測。");
+        const fuelCost = 15;
+        if (res(s, "fuel") < fuelCost) throw new Error(`燃料不足，靠近黑洞觀測需要 ${fuelCost} 單位燃料。`);
+        s.resources.fuel = res(s, "fuel") - fuelCost;
+        if (rng(s) < 0.62) {
+          const dmg = Math.round((3 + rng(s) * 5) * defense);
+          s.hull = clamp(s.hull - dmg, 1, 100);
+          if (s.leg) s.leg.traveledKm = Math.min(s.leg.distanceKm * 0.99, s.leg.traveledKm + s.leg.distanceKm * 0.04);
+          s.elements.exotic = elem(s, "exotic") + 1;
+          message = `靠近${ev.bodyName ?? "黑洞"}觀測成功！借引力彈弓加速（航程 +4%）、採集奇異物質 +1，但潮汐力讓船體受損 ${dmg}%，消耗燃料 ${fuelCost}。吸積盤與扭曲星光已記錄。`;
+        } else {
+          const dmg = Math.round((10 + rng(s) * 10) * defense);
+          s.hull = clamp(s.hull - dmg, 1, 100);
+          if (s.leg) s.leg.traveledKm = Math.max(0, s.leg.traveledKm - s.leg.distanceKm * 0.03);
+          for (const c of aliveCrew(s)) c.morale = clamp(c.morale - 8, 0, 100);
+          message = `靠${ev.bodyName ?? "黑洞"}太近了！引力拉扯船體受損 ${dmg}%、航程倒退 3%、船員驚魂未定，消耗燃料 ${fuelCost} 才掙脫。黑洞已記錄，下次繞遠一點。`;
+        }
+      } else if (args.choice === "detour") {
         const fuelCost = 30;
         if (res(s, "fuel") < fuelCost) throw new Error(`燃料不足，繞行需要 ${fuelCost} 單位燃料。`);
         s.resources.fuel = res(s, "fuel") - fuelCost;
         if (s.leg) s.leg.traveledKm = Math.max(0, s.leg.traveledKm - s.leg.distanceKm * 0.03);
-        message = `成功繞開「${ev.title}」，消耗 ${fuelCost} 燃料，航程稍微拉長。`;
+        message = ev.kind === "blackhole"
+          ? `繞行避開${ev.bodyName ?? "黑洞"}的引力範圍，消耗 ${fuelCost} 燃料，航程稍微拉長。黑洞吸積盤已記錄進已探險清單與飛行路徑。`
+          : `成功繞開「${ev.title}」，消耗 ${fuelCost} 燃料，航程稍微拉長。`;
       } else if (args.choice === "flee") {
         const fuelCost = 50;
         if (res(s, "fuel") < fuelCost) throw new Error(`燃料不足，逃離需要 ${fuelCost} 單位燃料。`);
         s.resources.fuel = res(s, "fuel") - fuelCost;
         const dmg = Math.round((4 + rng(s) * 8) * defense);
         s.hull = clamp(s.hull - dmg, 1, 100);
-        message = `全速逃離「${ev.title}」，船體受損 ${dmg}%，消耗 ${fuelCost} 燃料。`;
+        message = ev.kind === "blackhole"
+          ? `加速逃離${ev.bodyName ?? "黑洞"}引力，船體受損 ${dmg}%，消耗 ${fuelCost} 燃料。黑洞已記錄進已探險清單與飛行路徑。`
+          : `全速逃離「${ev.title}」，船體受損 ${dmg}%，消耗 ${fuelCost} 燃料。`;
       } else if (args.choice === "fight") {
+        if (ev.kind === "blackhole") throw new Error("黑洞不能迎戰：請選擇繞行、加速逃離，或靠近觀測。");
         const hasLaser = s.tech.includes("laser");
         const missiles = res(s, "missiles");
         if (!hasLaser && missiles <= 0) throw new Error("沒有可用武器：需要雷射武器或飛彈才能迎戰。");
@@ -1623,7 +2295,35 @@ export const Actions = {
         s.resources.food = res(s, "food") + food;
         s.resources.water = res(s, "water") + water;
         s.elements.ice = elem(s, "ice") + 2;
-        message = `停靠補給完成：食物 +${food}、水 +${water}、水冰元素 +2。`;
+        const style = styleOf(ev.bodyStyle);
+        const planet: Planet = {
+          id: `p${Date.now()}`, name: ev.bodyName ?? "未登錄行星",
+          type: style.name, desc: ev.bodyDesc ?? style.desc,
+          resource: ev.bodyResource ?? style.resource,
+          color: ev.bodyColor ?? style.color, style: style.id,
+          accent: ev.bodyAccent ?? style.accent,
+          diameterKm: ev.bodyDiameterKm ?? 12000, ring: style.ring,
+          exploredAt: Date.now(), source: "停靠探險",
+        };
+        s.discovered = [planet, ...s.discovered.filter((d) => d.name !== planet.name)].slice(0, 24);
+        upsertExplored(s, exploredFromPlanet(planet, "停靠探險", Date.now(), `停靠${planet.name}揭曉風格：${style.name}。${style.desc}`));
+        message = `停靠探險完成：揭曉「${planet.name}」是${style.name}（${style.desc}），已加入已探險清單。補給食物 +${food}、水 +${water}、水冰元素 +2。`;
+      }
+      if (ev.kind === "blackhole") {
+        upsertExplored(s, {
+          id: `blackhole-${hashName(ev.bodyName ?? ev.id)}`,
+          name: ev.bodyName ?? "未命名黑洞", kind: "blackhole", style: "blackhole",
+          type: "黑洞", desc: ev.bodyDesc ?? styleOf("blackhole").desc,
+          resource: "奇異物質", color: "#05050a", accent: "#ff8a3c",
+          diameterKm: ev.bodyDiameterKm ?? 0, ring: "吸積盤",
+          source: "從旁經過", exploredAt: Date.now(), note: message,
+        });
+        pathHere(s, "blackhole", `🕳 ${ev.bodyName ?? "黑洞"}`,
+          `偏航原因：黑洞引力。${message}`, "deviation", Date.now());
+      } else if (ev.kind === "planet" && args.choice === "dock") {
+        pathHere(s, "exploration", `🪐 探險${ev.bodyName ?? "未登錄行星"}`, message, "deviation", Date.now());
+      } else {
+        pathHere(s, "event", `⚠ ${ev.title}`, message, args.choice === "detour" || args.choice === "flee" ? "deviation" : "actual", Date.now());
       }
       s.pendingEvent = null;
       s.lastSummary = message;
@@ -1662,6 +2362,7 @@ export const Actions = {
         s.resources.parts = res(s, "parts") + 8;
         extra = "，並回收金屬零件 +8";
       }
+      upsertExplored(s, exploredFromDestination(dest.id, "抵達停靠・採礦", Date.now(), `在${dest.name}採礦取得${dest.mineName}。`));
       const message = `在${dest.name}採礦完成：${dest.mineName} +${yieldAmt}${extra}。${heroPresent(s, "hulk") ? "（浩克幫忙，產量 ×2）" : ""}`;
       s.lastSummary = message;
       await saveState(ctx, s);
@@ -1748,10 +2449,11 @@ export const Actions = {
       const s = await tick(ctx);
       if (s.phase === "prelaunch") throw new Error("發射後才能掃描新行星。");
       const near = destOf(s.leg?.toId ?? s.currentId).name;
+      const scanStyle = randomStyle(s);
       let planet: Planet | null = null;
       try {
         const generated = await ctx.inference.complete(
-          `為一款繁體中文宇宙任務遊戲生成一顆新發現的行星，位於「${near}」附近。給它一個有想像力的中文名字、行星類型（例如冰封行星、熔岩行星、海洋行星）、一句話描述，以及它富含的一種資源（氦-3、稀有金屬、水冰、鐵礦、反物質微粒、奇異物質其中之一）。`,
+          `為一款繁體中文宇宙任務遊戲生成一顆新發現的行星，位於「${near}」附近。它的風格已隨機決定為「${scanStyle.name}」（${scanStyle.desc}）。給它一個有想像力的中文名字、行星類型（請用${scanStyle.name}）、一句話描述（要符合${scanStyle.name}地表），以及它富含的一種資源（氦-3、稀有金屬、水冰、鐵礦、反物質微粒、奇異物質其中之一）。`,
           {
             schema: z.object({
               name: z.string().min(2).max(16),
@@ -1765,27 +2467,31 @@ export const Actions = {
         planet = {
           id: `p${Date.now()}`,
           name: generated.name,
-          type: generated.type,
+          type: scanStyle.name,
           desc: generated.desc,
           resource: generated.resource,
-          color: ["#7ee8a2", "#ffb3e2", "#8fd8e8", "#ffd28f", "#c3a6ff"][s.scanCount % 5] ?? "#7ee8a2",
+          color: scanStyle.color, style: scanStyle.id, accent: scanStyle.accent,
+          diameterKm: scanStyle.id === "gas" ? 60000 + Math.round(rng(s) * 70000) : 3500 + Math.round(rng(s) * 42000),
+          ring: scanStyle.ring, exploredAt: Date.now(), source: "掃描發現",
         };
       } catch {
-        const names = ["新竹星", "福爾摩沙-9", "玉山星", "黑潮星", "蘭嶼星", "澎湖星", "阿里山星", "墾丁星"];
-        const types = ["冰封行星", "海洋行星", "熔岩行星", "沙漠行星", "氣態巨行星"];
-        const resources = ["水冰", "稀有金屬", "氦-3", "鐵礦"];
+        const names = ["新竹星", "福爾摩沙-9", "玉山星", "黑潮星", "蘭嶼星", "澎湖星", "阿里山星", "墾丁星", "望舒星", "琉璃星", "霜華星", "虹橋星"];
         planet = {
           id: `p${Date.now()}`,
-          name: names[s.scanCount % names.length] ?? "新行星",
-          type: types[Math.floor(rng(s) * types.length)] ?? "岩石行星",
-          desc: `在${near}附近掃描到的未登錄天體，值得進一步探測。`,
-          resource: resources[Math.floor(rng(s) * resources.length)] ?? "水冰",
-          color: ["#7ee8a2", "#ffb3e2", "#8fd8e8", "#ffd28f", "#c3a6ff"][s.scanCount % 5] ?? "#7ee8a2",
+          name: names[(s.scanCount + Math.floor(rng(s) * names.length)) % names.length] ?? "新行星",
+          type: scanStyle.name,
+          desc: `在${near}附近掃描到的${scanStyle.name}：${scanStyle.desc}`,
+          resource: scanStyle.resource,
+          color: scanStyle.color, style: scanStyle.id, accent: scanStyle.accent,
+          diameterKm: scanStyle.id === "gas" ? 60000 + Math.round(rng(s) * 70000) : 3500 + Math.round(rng(s) * 42000),
+          ring: scanStyle.ring, exploredAt: Date.now(), source: "掃描發現",
         };
       }
       s.scanCount += 1;
-      s.discovered = [planet, ...s.discovered].slice(0, 24);
-      const message = `掃描發現新行星「${planet.name}」（${planet.type}），富含${planet.resource}。${planet.desc}`;
+      s.discovered = [planet, ...s.discovered.filter((d) => d.name !== planet!.name)].slice(0, 24);
+      upsertExplored(s, exploredFromPlanet(planet, "掃描發現", Date.now(), `掃描發現${planet.name}（${planet.type}），細節已解鎖。`));
+      pathHere(s, "exploration", `🔭 發現${planet.name}`, `掃描發現${planet.type}「${planet.name}」，富含${planet.resource}。${planet.desc}`, "actual", Date.now());
+      const message = `掃描發現新行星「${planet.name}」（${planet.type}），富含${planet.resource}，已加入已探險清單。${planet.desc}`;
       s.lastSummary = message;
       await saveState(ctx, s);
       await addCommit(ctx, `發現新行星：${planet.name}（${planet.type}）`);
@@ -1886,9 +2592,13 @@ export const Actions = {
       task.answerRevealed = false;
       task.answerCostPaid = null;
       const reward = boostedReward(s, explorationReward(args.size, timely, 0));
+      const style = styleOf(task.bodyStyle);
+      upsertExplored(s, exploredFromTask(task, "降落探險", now, `降落${task.sourceName}揭曉風格：${style.name}。${task.bodyDesc ?? style.desc}`));
+      pathHere(s, "exploration", `🪨 降落${task.sourceName}`,
+        `降落探險揭曉風格：${style.name}。完成數迴可得物資獎勵。`, "deviation", now);
       const message = timely
-        ? `已降落${task.sourceName}（即時探險加成）！完成 ${args.size}×${args.size} 數迴可得食物 +${reward.food}、水 +${reward.water}、零件 +${reward.parts}、種子 +${reward.seeds}。`
-        : `已降落${task.sourceName}（延後探險，物資減少）。完成 ${args.size}×${args.size} 數迴可得食物 +${reward.food}、水 +${reward.water}、零件 +${reward.parts}、種子 +${reward.seeds}。`;
+        ? `已降落${task.sourceName}（即時探險加成），揭曉風格：${style.name}（${task.bodyDesc ?? style.desc}）已加入已探險清單。完成 ${args.size}×${args.size} 數迴可得食物 +${reward.food}、水 +${reward.water}、零件 +${reward.parts}、種子 +${reward.seeds}。`
+        : `已降落${task.sourceName}（延後探險，物資減少），揭曉風格：${style.name}（${task.bodyDesc ?? style.desc}）已加入已探險清單。完成 ${args.size}×${args.size} 數迴可得食物 +${reward.food}、水 +${reward.water}、零件 +${reward.parts}、種子 +${reward.seeds}。`;
       s.lastSummary = message;
       await saveState(ctx, s);
       await addCommit(ctx, `降落探險：${task.sourceName}（${args.size}×${args.size} 數迴，${timely ? "即時探險加成" : "延後探險物資減半"}）`);
@@ -1920,6 +2630,9 @@ export const Actions = {
       s.resources.water = res(s, "water") + reward.water;
       s.resources.parts = res(s, "parts") + reward.parts;
       s.resources.seeds = res(s, "seeds") + reward.seeds;
+      upsertExplored(s, exploredFromTask(task, "探險完成", Date.now(), `數迴探險完成，取得食物 +${reward.food}、水 +${reward.water}、零件 +${reward.parts}、種子 +${reward.seeds}。`));
+      pathHere(s, "exploration", `🎁 探險完成：${task.sourceName}`,
+        `數迴答對領獎：食物 +${reward.food}、水 +${reward.water}、零件 +${reward.parts}、種子 +${reward.seeds}。`, "deviation", Date.now());
       s.explorationTasks = s.explorationTasks.filter((t) => t.id !== task.id);
       s.explorationSolvedCount += 1;
       s.minigameLastAt = Date.now();
@@ -2103,6 +2816,7 @@ export const Actions = {
       const message =
         `🦸 ${hero.name}（${hero.title}）加入船員！付${costText(offer.inviteCost)}，停留 ${offer.stayDays} 個遊戲日` +
         `（依目前 ${s.speed}x 倍率約 ${((offer.stayDays * 86400) / s.speed / 3600).toFixed(1)} 小時真實時間，離線也計時）。能力生效中：${hero.ability}。`;
+      pathHere(s, "hero", `🦸 ${hero.name}加入`, message, "actual", Date.now());
       s.lastSummary = message;
       await saveState(ctx, s);
       await addCommit(ctx, `邀請英雄：${hero.name}加入臨時船員（${task.sourceName}，付${costText(offer.inviteCost)}，停留 ${offer.stayDays} 遊戲日，${hero.ability}）`);
@@ -2473,6 +3187,7 @@ export const Actions = {
         .map((m) => `${m.sourceName}預計 ${new Date(m.etaAt).toLocaleTimeString("zh-TW", { timeZone: "Asia/Taipei", hour12: false })} 抵達`)
         .join("；");
       const message = `🆘 求救訊號已發出！本船原地等待（航行暫停、物資續耗）。${etaText}。${created.length > 1 ? "地球與基地競速中，先到者先補給，後到者改為額外補給。" : ""}地球船速度依世界經濟指數（目前 ${s.worldEconomy ? `${s.worldEconomy.index}，×${economyFactor(s).toFixed(2)}` : "尚無資料，以中性速度航行"}），也期待地球發明最新飛船來換。`;
+      pathHere(s, "rescue", "🆘 發出求救 SOS", message, "actual", Date.now());
       s.lastSummary = message;
       await saveState(ctx, s);
       await addCommit(ctx, `求救 SOS：${etaText}（物資續航約 ${Math.floor(endurance)} 天）`);
@@ -2581,12 +3296,101 @@ export const Actions = {
         level: 1,
       };
       s.bases.push(base);
+      if (locationId) upsertExplored(s, exploredFromDestination(locationId, "建立基地", Date.now(), `基地：${base.name}。`));
+      pathHere(s, "exploration", `🏠 建立基地：${base.name}`, `在${sourceName}建立基地，之後可派物資艙競速救援。`, "actual", Date.now());
       const message = `🏠 基地建立完成：${base.name}（耗零件 30、食物 40、水 40），已標在宇宙地圖地標上。之後按求救時，基地可派物資艙與地球救援競速，先到先補給。`;
       s.lastSummary = message;
       await saveState(ctx, s);
       await addCommit(ctx, `建立基地：${base.name}`);
       ctx.invalidateQueries();
       return { ok: true, message };
+    },
+  }),
+
+  steerShip: defineAction({
+    description: "座艙搖桿偏航：delta 為 -1（左）到 1（右）的偏航量，耗少量燃料、稍微拉長航程，偏航靠近寶物點經過時自動取得寶物，之後自動修正回原航線；每次偏航的方向、原因（目標寶物）、燃料與結果都寫入任務紀錄與飛行路徑圖。",
+    request: z.object({
+      token: tokenField,
+      delta: z.number().min(-1).max(1),
+      targetTreasureId: z.string().max(80).optional(),
+    }),
+    response: z.object({
+      ok: z.boolean(), message: z.string(),
+      shipLateral: z.number(), fuelCost: z.number(),
+      collected: z.string().nullable(),
+    }),
+    async handler(ctx, args) {
+      await requireControl(ctx, args.token);
+      const s = await tick(ctx);
+      if (s.phase !== "traveling" || !s.leg) {
+        throw new Error("搖桿偏航要在航行中才能使用；停靠或尚未發射時無法偏航。");
+      }
+      if (s.pendingEvent) {
+        throw new Error(`正在處理事件「${s.pendingEvent.title}」，先回應事件再偏航（逾時會自動繞過）。`);
+      }
+      const delta = clamp(args.delta, -1, 1);
+      if (Math.abs(delta) < 0.05) throw new Error("搖桿偏航量太小，請往左或往右推多一點。");
+      const fuelCost = Math.max(1, Math.round(Math.abs(delta) * 10));
+      if (res(s, "fuel") < fuelCost) {
+        throw new Error(`燃料不足，偏航需要 ${fuelCost} 單位燃料（目前 ${Math.floor(res(s, "fuel"))}）。`);
+      }
+      const treasure = s.treasures.find(
+        (x) => x.status === "available" && (!args.targetTreasureId || x.id === args.targetTreasureId),
+      );
+      const before = s.shipLateral;
+      s.resources.fuel = res(s, "fuel") - fuelCost;
+      s.shipLateral = clamp(s.shipLateral + delta, -1, 1);
+      // Deviation lengthens the trip a little.
+      s.leg.traveledKm = Math.max(0, s.leg.traveledKm - s.leg.distanceKm * 0.004 * Math.abs(delta));
+      s.deviationCount += 1;
+      const direction = delta < 0 ? "左" : "右";
+      const reason = treasure
+        ? `追蹤寶物點${treasure.icon}${treasure.name}（在航線${treasure.lateral < 0 ? "左" : "右"}側、航程約 ${Math.round(treasure.frac * 100)}% 處）`
+        : "手動調整航線位置";
+      const commits: string[] = [];
+      resolveTreasurePass(s, Date.now(), commits);
+      const collectedTreasure = s.treasures.find((x) => x.status === "collected" && x.resolvedAt && Date.now() - x.resolvedAt < 5000);
+      const aligned = treasure && treasure.status === "available"
+        ? Math.abs(s.shipLateral - treasure.lateral) <= 0.28
+        : false;
+      const message =
+        `🕹 搖桿偏航：往${direction}偏航（位置 ${before.toFixed(2)} → ${s.shipLateral.toFixed(2)}），原因：${reason}，耗燃料 ${fuelCost}，航程稍微拉長，之後自動修正回原航線。` +
+        (collectedTreasure
+          ? ` 已取得寶物${collectedTreasure.icon}${collectedTreasure.name}（${collectedTreasure.rewardText}）！`
+          : treasure && treasure.status === "available"
+            ? aligned
+              ? ` 已對準寶物點，經過航程 ${Math.round(treasure.frac * 100)}% 處時自動取得。`
+              : ` 寶物點在${treasure.lateral < s.shipLateral ? "更左邊" : "更右邊"}，再往${treasure.lateral < s.shipLateral ? "左" : "右"}推一點。`
+            : " 目前前方沒有寶物點。");
+      s.lastSummary = message;
+      pathHere(s, "deviation", `🕹 往${direction}偏航`,
+        `偏航原因：${reason}。燃料 -${fuelCost}，位置 ${before.toFixed(2)} → ${s.shipLateral.toFixed(2)}。${collectedTreasure ? `結果：取得${collectedTreasure.name}（${collectedTreasure.rewardText}）。` : "結果：等待經過寶物點或自動修正回航線。"}`,
+        "deviation", Date.now());
+      await saveState(ctx, s);
+      await addCommit(ctx, message);
+      for (const m of commits) await addCommit(ctx, m);
+      ctx.invalidateQueries();
+      return {
+        ok: true, message, shipLateral: s.shipLateral, fuelCost,
+        collected: collectedTreasure ? collectedTreasure.name : null,
+      };
+    },
+  }),
+
+  setBeamColor: defineAction({
+    description: "設定座艙武器光束顏色（藍／紅／金／紫／綠／七彩），保存在任務狀態，雷射、氣功波與飛彈尾焰都套用。",
+    request: z.object({ token: tokenField, colorId: z.string().min(1).max(20) }),
+    response: z.object({ ok: z.boolean(), message: z.string(), beamColor: z.string() }),
+    async handler(ctx, args) {
+      await requireControl(ctx, args.token);
+      const s = await tick(ctx);
+      const color = BEAM_COLORS.find((c) => c.id === args.colorId);
+      if (!color) throw new Error("找不到這個光束顏色。");
+      s.beamColor = color.id;
+      const message = `武器光束顏色已設定為「${color.name}」，下次發射雷射／氣功波／飛彈都會是這個顏色。`;
+      await saveState(ctx, s);
+      ctx.invalidateQueries();
+      return { ok: true, message, beamColor: color.id };
     },
   }),
 
@@ -2597,7 +3401,7 @@ export const Actions = {
       token: tokenField,
       x: z.number().min(0).max(1),
       y: z.number().min(0).max(1),
-      weapon: z.enum(["laser", "missile"]).optional(),
+      weapon: z.enum(["laser", "missile", "ki"]).optional(),
     }),
     response: z.object({
       ok: z.boolean(), hit: z.boolean(), message: z.string(),
@@ -2619,14 +3423,14 @@ export const Actions = {
       const weaponId = args.weapon ?? (hasLaser ? "laser" : "missile");
       const weapon = WEAPONS.find((w) => w.id === weaponId) ?? WEAPONS[0];
       // Availability + ammo, validated before anything is deducted.
-      if (weaponId === "laser" && !hasLaser) {
-        throw new Error("尚未研發雷射武器，無法使用雷射炮；請改用飛彈，或回主畫面研發雷射武器。");
+      if ((weaponId === "laser" || weaponId === "ki") && !hasLaser) {
+        throw new Error(`尚未研發雷射武器，無法使用${weapon.name}；請改用飛彈，或回主畫面研發雷射武器。`);
       }
       const ammoBefore = res(s, weapon.ammoResource);
       if (ammoBefore < weapon.ammoCost) {
         throw new Error(
-          weaponId === "laser"
-            ? `電力不足，雷射發射需要 ${weapon.ammoCost} 單位電力（目前 ${Math.floor(ammoBefore)}）。`
+          weaponId !== "missile"
+            ? `電力不足，${weapon.name}發射需要 ${weapon.ammoCost} 單位電力（目前 ${Math.floor(ammoBefore)}）。`
             : `飛彈已用完（剩 0 枚），無法發射；${hasLaser ? "請改用雷射炮" : "也尚未研發雷射武器，只能逃跑、繞行或付物資引開對方"}。`,
         );
       }
