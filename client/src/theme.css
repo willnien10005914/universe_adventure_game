@@ -45,7 +45,25 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: "Noto Sans TC", system-ui, sans-serif;
+  /* No sideways rubber-banding into black margins when swiping the
+     explored list or pinching a planet. */
+  overscroll-behavior-x: none;
 }
+
+/* Explored-planets card row: horizontal swipe with snap, contained so
+   it never widens the page; slim scrollbar on desktop. */
+.explored-scroll {
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+  scroll-padding-left: 2px;
+}
+.explored-scroll::-webkit-scrollbar { height: 6px; }
+.explored-scroll::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}
+.explored-scroll::-webkit-scrollbar-track { background: transparent; }
 
 .pixel-font {
   font-family: ui-monospace, "Courier New", monospace;

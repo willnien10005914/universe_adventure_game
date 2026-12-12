@@ -53,3 +53,18 @@ in state via setBeamColor; charge/beam/explosion animation and WebAudio
 synth sound are client-only (mutable, reduced-motion aware). Slitherlink
 manual solve shows a success popup with reward details client-side from
 the existing reward table; claiming still goes through submitExploration.
+
+Explored list folding + horizontal scroll / planet zoom fix: no new
+external source, no state-shape change. The explored list folds to its
+title row (preference in localStorage) and its cards + diameter strip
+scroll horizontally with snap, contained so the page never overflows
+sideways. Planet/map zoom is intercepted inside the canvas (native
+non-passive wheel listener so trackpad ctrl+wheel pinch cannot zoom
+the whole page, Safari gesturestart/change prevention, two-pointer
+pinch on the planet canvas, pan clamped to the zoom level so the
+planet cannot be dragged into black space).
+
+Friend/spectator button compact sizing: no new external source, no
+state-shape change. The button drops its 12rem minimum width and uses
+smaller padding/font on phones with nowrap, so it stays on one line
+without squeezing neighbouring controls.

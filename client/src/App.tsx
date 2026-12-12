@@ -453,7 +453,35 @@ function UniverseMap(props: {
   const [planetZoom, setPlanetZoom] = useState(1);
   const [planetPan, setPlanetPan] = useState({ x: 0, y: 0 });
   const planetCanvasRef = useRef<HTMLCanvasElement>(null);
-  const planetDrag = useRef<{ x: number; y: number } | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const planetPointers = useRef(new Map<number, { x: number; y: number }>());
+  const planetPinchDist = useRef(0);
+  // Explored list folding: collapsed leaves only the title row; the
+  // preference sticks across reloads on this device.
+  const [exploredOpen, setExploredOpen] = useState(() => {
+    try { return window.localStorage.getItem("explored-list-open") !== "0"; } catch { return true; }
+  });
+  const exploredScrollRef = useRef<HTMLUListElement>(null);
+  const toggleExplored = () => {
+    setExploredOpen((open) => {
+      try { window.localStorage.setItem("explored-list-open", open ? "0" : "1"); } catch { /* private mode */ }
+      return !open;
+    });
+  };
+  const scrollExplored = (dir: -1 | 1) => {
+    const el = exploredScrollRef.current;
+    if (el) el.scrollBy({ left: dir * Math.max(240, el.clientWidth * 0.8), behavior: "smooth" });
+  };
+  // Keep the planet on screen: pan is clamped to the zoom level so the
+  // view can never be dragged/pinched into empty black space.
+  const clampPlanetPan = (pan: { x: number; y: number }, zoom: number) => {
+    const maxX = Math.min(560, 150 + (zoom - 1) * 95);
+    const maxY = Math.min(380, 105 + (zoom - 1) * 62);
+    return {
+      x: Math.min(maxX, Math.max(-maxX, pan.x)),
+      y: Math.min(maxY, Math.max(-maxY, pan.y)),
+    };
+  };
   const focusExplored = planetFocus ? explored.find((b) => b.id === planetFocus) ?? null : null;
   const catalogFocus = planetFocus && isExplored(planetFocus)
     ? catalog.planets.find((pl) => pl.id === planetFocus) ?? null
@@ -478,7 +506,44 @@ function UniverseMap(props: {
     const canvas = planetCanvasRef.current;
     if (canvas && focusPlanet) drawPlanet(canvas, focusPlanet, planetZoom, planetPan);
   }, [focusPlanet, planetZoom, planetPan]);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  // Zooming out re-clamps the pan so the planet slides back into frame.
+  useEffect(() => {
+    setPlanetPan((pan) => clampPlanetPan(pan, planetZoom));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [planetZoom]);
+  // Wheel / trackpad-pinch / Safari gesture zoom must stay inside the
+  // canvas. React's onWheel is passive at the root, so it cannot
+  // preventDefault: ctrl+wheel (trackpad pinch) then zooms the WHOLE
+  // page, which is the "web enlarged and turned black" bug. Native
+  // non-passive listeners intercept it and zoom only the canvas.
+  const mapWheelRef = useRef<(deltaY: number) => void>(() => {});
+  const planetWheelRef = useRef<(deltaY: number) => void>(() => {});
+  planetWheelRef.current = (deltaY: number) =>
+    setPlanetZoom((z) => Math.min(8, Math.max(1, z * (deltaY < 0 ? 1.12 : 0.89))));
+  const hasFocusPlanet = !!focusPlanet;
+  useEffect(() => {
+    const canvas = hasFocusPlanet ? planetCanvasRef.current : canvasRef.current;
+    if (!canvas) return;
+    const onWheelNative = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (hasFocusPlanet) planetWheelRef.current(e.deltaY);
+      else mapWheelRef.current(e.deltaY);
+    };
+    const onGesture = (e: Event) => { e.preventDefault(); };
+    canvas.addEventListener("wheel", onWheelNative, { passive: false });
+    // iOS Safari fires gesturestart for pinch and ignores
+    // user-scalable=no; without this the page itself zooms.
+    canvas.addEventListener("gesturestart", onGesture);
+    canvas.addEventListener("gesturechange", onGesture);
+    canvas.addEventListener("gestureend", onGesture);
+    return () => {
+      canvas.removeEventListener("wheel", onWheelNative);
+      canvas.removeEventListener("gesturestart", onGesture);
+      canvas.removeEventListener("gesturechange", onGesture);
+      canvas.removeEventListener("gestureend", onGesture);
+    };
+  }, [hasFocusPlanet, planetFocus]);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 360, h: 340 });
   const [view, setView] = useState({ scale: 1, ox: 0, oy: 0 });
@@ -985,8 +1050,11 @@ function UniverseMap(props: {
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     (e.target as HTMLCanvasElement).setPointerCapture(e.pointerId);
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    dragInfo.current.moved = 0;
+    if (pointers.current.size === 1) dragInfo.current.moved = 0;
     if (pointers.current.size === 2) {
+      // A pinch is never a tap: keep moved large so lifting a finger
+      // after zooming does not select whatever is underneath.
+      dragInfo.current.moved = 999;
       const [a, b] = [...pointers.current.values()];
       if (a && b) dragInfo.current.pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
     }
@@ -1015,6 +1083,7 @@ function UniverseMap(props: {
   };
   const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     pointers.current.delete(e.pointerId);
+    if (pointers.current.size < 2) dragInfo.current.pinchDist = 0;
     if (dragInfo.current.moved < 8) {
       const rect = canvasRef.current?.getBoundingClientRect();
       if (rect) {
@@ -1049,20 +1118,20 @@ function UniverseMap(props: {
       }
     }
   };
-  const onWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    const factor = e.deltaY < 0 ? 1.12 : 0.89;
-    setView((v) => {
-      const next = v.scale * factor;
-      if (next > 2.6 && layer > 0) {
-        setLayer(layer - 1);
-        return { scale: 1.1, ox: 0, oy: 0 };
-      }
-      if (next < 0.55 && layer < LAYERS.length - 1) {
-        setLayer(layer + 1);
-        return { scale: 1.6, ox: 0, oy: 0 };
-      }
-      return { ...v, scale: Math.min(4, Math.max(0.45, next)) };
-    });
+  // Assigned each render; invoked from the native non-passive wheel
+  // listener above so page zoom/scroll never triggers over the map.
+  mapWheelRef.current = (deltaY: number) => {
+    const factor = deltaY < 0 ? 1.12 : 0.89;
+    const next = view.scale * factor;
+    if (next > 2.6 && layer > 0) {
+      setLayer(layer - 1);
+      setView({ scale: 1.1, ox: 0, oy: 0 });
+    } else if (next < 0.55 && layer < LAYERS.length - 1) {
+      setLayer(layer + 1);
+      setView({ scale: 1.6, ox: 0, oy: 0 });
+    } else {
+      setView((v) => ({ ...v, scale: Math.min(4, Math.max(0.45, next)) }));
+    }
   };
 
   const L = LAYERS[layer] ?? LAYERS[0]!;
@@ -1073,22 +1142,58 @@ function UniverseMap(props: {
   const earthPlanet = catalog.planets.find((pl) => pl.id === "earth");
   const styleName = (id: string) => catalog.planetStyles.find((s) => s.id === id)?.name ?? id;
   const planetStrip = (
-    <div className="mt-2 rounded border-2 border-[var(--border)] bg-[var(--bg)] px-2 py-2" aria-label="已探險清單">
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h3 className="pixel-font font-bold">🧭 已探險清單（{explored.length}）</h3>
-        <span className="text-[11px] text-[var(--dim)]">
-          未探險的星球在地圖上只顯示剪影與「？」，抵達、降落探險或掃描發現後才加入清單並揭曉風格與地表；未探險目標仍可航向。
-        </span>
+    <div className="mt-2 min-w-0 max-w-full rounded border-2 border-[var(--border)] bg-[var(--bg)] px-2 py-2" aria-label="已探險清單">
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          aria-expanded={exploredOpen}
+          aria-controls="explored-list-body"
+          aria-label={exploredOpen ? "摺疊已探險清單" : "展開已探險清單"}
+          className="flex min-w-0 items-center gap-2 text-left"
+          onClick={toggleExplored}
+        >
+          <span className="pixel-font font-bold">🧭 已探險清單（{explored.length}）</span>
+          <span className="shrink-0 rounded border border-[var(--border)] bg-[var(--surface2)] px-1.5 py-0.5 text-[11px] font-bold text-[var(--dim)]">
+            {exploredOpen ? "▾ 摺疊" : "▸ 展開"}
+          </span>
+        </button>
+        {exploredOpen && explored.length > 1 && (
+          <span className="ml-auto flex shrink-0 gap-1.5">
+            <button
+              type="button"
+              aria-label="向左滑動已探險清單"
+              className="block-btn bg-[var(--surface2)] px-2.5 py-0.5 text-sm"
+              onClick={() => scrollExplored(-1)}
+            >‹</button>
+            <button
+              type="button"
+              aria-label="向右滑動已探險清單"
+              className="block-btn bg-[var(--surface2)] px-2.5 py-0.5 text-sm"
+              onClick={() => scrollExplored(1)}
+            >›</button>
+          </span>
+        )}
       </div>
+      {exploredOpen && (
+      <div id="explored-list-body">
+      <p className="mt-1 text-[11px] text-[var(--dim)]">
+        左右滑動看已探險的星球；未探險的星球在地圖上只顯示剪影與「？」，抵達、降落探險或掃描發現後才加入清單並揭曉風格與地表，未探險目標仍可航向。
+      </p>
       {explored.length === 0 ? (
         <p className="mt-1 text-sm text-[var(--dim)]">尚未探險任何天體。地球是任務起點，發射後會出現在清單上。</p>
       ) : (
-        <ul className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <ul
+          ref={exploredScrollRef}
+          aria-label="已探險星球卡片列，可左右滑動"
+          className="explored-scroll mt-2 flex max-w-full snap-x snap-mandatory gap-2 overflow-x-auto overscroll-x-contain pb-2"
+          onTouchStart={(e) => e.stopPropagation()}
+          onTouchEnd={(e) => e.stopPropagation()}
+        >
           {explored.map((b) => {
             const active = planetFocus === b.id;
             const isDest = catalog.destinations.some((d) => d.id === b.id);
             return (
-              <li key={b.id} className={`rounded border-2 p-2 ${active ? "border-[var(--gold)] bg-[var(--surface2)]" : "border-[var(--border)]"}`}>
+              <li key={b.id} className={`w-[min(78vw,300px)] shrink-0 snap-start rounded border-2 p-2 ${active ? "border-[var(--gold)] bg-[var(--surface2)]" : "border-[var(--border)]"}`}>
                 <div className="flex items-start gap-2">
                   <span
                     className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-2 border-black text-base"
@@ -1107,8 +1212,8 @@ function UniverseMap(props: {
                       {b.resource ? `・富含${b.resource}` : ""}・{b.source}
                       {b.exploredAt ? `・${fmtDateTime(b.exploredAt)}` : ""}
                     </p>
-                    <p className="mt-0.5 text-xs">{b.desc}</p>
-                    {b.note && <p className="mt-0.5 text-[11px] text-[var(--dim)]">紀錄：{b.note}</p>}
+                    <p className="mt-0.5 line-clamp-3 text-xs">{b.desc}</p>
+                    {b.note && <p className="mt-0.5 line-clamp-2 text-[11px] text-[var(--dim)]">紀錄：{b.note}</p>}
                     <div className="mt-1.5 flex flex-wrap gap-2">
                       <button
                         type="button"
@@ -1151,7 +1256,12 @@ function UniverseMap(props: {
       {explored.some((b) => b.diameterKm > 0) && (
         <div className="mt-2 border-t border-[var(--border)] pt-2" aria-label="已探險天體直徑比例對照">
           <p className="text-[11px] text-[var(--dim)]">已探險天體直徑線性比例（只呈現探險過的；小天體有最小顯示尺寸）：</p>
-          <div className="mt-1 flex flex-wrap items-end gap-x-3 gap-y-2">
+          <div
+            className="explored-scroll mt-1 flex max-w-full items-end gap-x-3 overflow-x-auto overscroll-x-contain pb-1"
+            aria-label="已探險天體直徑比例，可左右滑動"
+            onTouchStart={(e) => e.stopPropagation()}
+            onTouchEnd={(e) => e.stopPropagation()}
+          >
             {explored.filter((b) => b.diameterKm > 0).map((b) => {
               const px = Math.max(5, Math.min(88, (b.diameterKm / 139820) * 88));
               return (
@@ -1159,7 +1269,7 @@ function UniverseMap(props: {
                   key={b.id}
                   type="button"
                   aria-label={`比例對照放大${b.name}，直徑 ${b.diameterKm.toLocaleString()} 公里`}
-                  className="flex flex-col items-center gap-1"
+                  className="flex shrink-0 flex-col items-center gap-1"
                   onClick={() => setPlanetFocus(b.id)}
                 >
                   <span className="block rounded-full border-2 border-black" style={{ width: px, height: px, background: b.color }} aria-hidden />
@@ -1181,6 +1291,8 @@ function UniverseMap(props: {
         {(state.deviationCount ?? 0) > 0 && <span className="ml-2">已偏航 {state.deviationCount} 次</span>}
         {(state.treasureCollectedCount ?? 0) > 0 && <span className="ml-2">已取得寶物 {state.treasureCollectedCount} 件</span>}
       </div>
+      </div>
+      )}
       {mapNotice && (
         <p className="mt-2 rounded border-2 border-[var(--gold)] bg-[var(--surface2)] px-3 py-2 text-sm font-bold" role="status">
           {mapNotice}
@@ -1213,31 +1325,64 @@ function UniverseMap(props: {
             : "極近：地表細節（地球可見城市燈火）";
     return (
       <div>
-        <div className="relative overflow-hidden rounded border-[3px] border-black">
+        <div className="relative overflow-hidden rounded border-[3px] border-black bg-[#05081a]">
           <canvas
             ref={planetCanvasRef}
             width={720}
             height={460}
-            className="pixelated block w-full cursor-grab touch-none active:cursor-grabbing"
+            style={{ aspectRatio: "720 / 460" }}
+            className="pixelated block h-auto w-full cursor-grab touch-none select-none overscroll-none active:cursor-grabbing"
             role="img"
-            aria-label={`${focusPlanet.name}放大畫面，${focusPlanet.features}，目前放大 ${planetZoom.toFixed(1)} 倍，可拖曳平移`}
+            aria-label={`${focusPlanet.name}放大畫面，${focusPlanet.features}，目前放大 ${planetZoom.toFixed(1)} 倍，可拖曳平移、雙指或滾輪縮放`}
             onPointerDown={(e) => {
               (e.target as HTMLCanvasElement).setPointerCapture(e.pointerId);
-              planetDrag.current = { x: e.clientX, y: e.clientY };
+              planetPointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+              if (planetPointers.current.size === 2) {
+                const [a, b] = [...planetPointers.current.values()];
+                if (a && b) planetPinchDist.current = Math.hypot(a.x - b.x, a.y - b.y);
+              }
             }}
             onPointerMove={(e) => {
-              if (!planetDrag.current) return;
-              const rect = (e.target as HTMLCanvasElement).getBoundingClientRect();
-              const scaleX = 720 / rect.width, scaleY = 460 / rect.height;
-              setPlanetPan((pan) => ({
-                x: pan.x + (e.clientX - planetDrag.current!.x) * scaleX,
-                y: pan.y + (e.clientY - planetDrag.current!.y) * scaleY,
-              }));
-              planetDrag.current = { x: e.clientX, y: e.clientY };
+              const prev = planetPointers.current.get(e.pointerId);
+              if (!prev) return;
+              const dx = e.clientX - prev.x;
+              const dy = e.clientY - prev.y;
+              planetPointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+              if (planetPointers.current.size === 2) {
+                // Pinch zoom stays inside this canvas (touch-action:none
+                // plus the gesture/wheel interception above keep the
+                // page itself from zooming and turning black).
+                const [a, b] = [...planetPointers.current.values()];
+                if (a && b) {
+                  const dist = Math.hypot(a.x - b.x, a.y - b.y);
+                  if (planetPinchDist.current > 0) {
+                    const ratio = dist / planetPinchDist.current;
+                    setPlanetZoom((z) => Math.min(8, Math.max(1, z * ratio)));
+                  }
+                  planetPinchDist.current = dist;
+                }
+              } else if (planetPointers.current.size === 1) {
+                const rect = (e.target as HTMLCanvasElement).getBoundingClientRect();
+                const scaleX = 720 / rect.width, scaleY = 460 / rect.height;
+                setPlanetPan((pan) => clampPlanetPan(
+                  { x: pan.x + dx * scaleX, y: pan.y + dy * scaleY },
+                  planetZoom,
+                ));
+              }
             }}
-            onPointerUp={() => { planetDrag.current = null; }}
-            onPointerCancel={() => { planetDrag.current = null; }}
-            onWheel={(e) => setPlanetZoom((z) => Math.min(8, Math.max(1, z * (e.deltaY < 0 ? 1.12 : 0.89))))}
+            onPointerUp={(e) => {
+              planetPointers.current.delete(e.pointerId);
+              if (planetPointers.current.size < 2) planetPinchDist.current = 0;
+            }}
+            onPointerCancel={(e) => {
+              planetPointers.current.delete(e.pointerId);
+              planetPinchDist.current = 0;
+            }}
+            onDoubleClick={(e) => {
+              e.preventDefault();
+              setPlanetZoom((z) => (z > 1.05 ? 1 : 2.5));
+              setPlanetPan({ x: 0, y: 0 });
+            }}
           />
           <div className="pointer-events-none absolute left-2 top-2 rounded bg-black/60 px-2 py-1 text-xs">
             <span className="pixel-font font-bold text-[var(--gold)]">
@@ -1301,7 +1446,7 @@ function UniverseMap(props: {
           >回到全貌</button>
         </div>
         <p className="mt-1 text-xs text-[var(--dim)]">
-          {detailLabel}・拖曳畫面平移、滾輪也可連續縮放。地表為程序生成方塊材質，非真實照片。
+          {detailLabel}・拖曳平移、雙指 pinch 或滾輪在畫面內縮放、雙擊切換倍率，不會放大整個網頁。地表為程序生成方塊材質，非真實照片。
         </p>
         {planetStrip}
       </div>
@@ -1314,13 +1459,15 @@ function UniverseMap(props: {
         <canvas
           ref={canvasRef}
           style={{ width: size.w, height: size.h, touchAction: "none" }}
-          className="pixelated block cursor-grab active:cursor-grabbing"
+          className="pixelated block cursor-grab touch-none select-none overscroll-none active:cursor-grabbing"
           aria-label={`宇宙地圖：${L.name}，可拖曳平移、滾輪或雙指縮放，點火箭或行星選取查看`}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
-          onPointerCancel={onPointerUp}
-          onWheel={onWheel}
+          onPointerCancel={(e) => {
+            pointers.current.delete(e.pointerId);
+            dragInfo.current.pinchDist = 0;
+          }}
         />
         <div className="pointer-events-none absolute left-2 top-2 rounded bg-black/60 px-2 py-1 text-xs">
           <span className="pixel-font font-bold text-[var(--gold)]">第 {layer + 1}/9 層・{L.name}</span>
@@ -1812,7 +1959,7 @@ export function App() {
         {edgeButtons}
         <main className="mx-auto max-w-3xl px-3 pb-10 pt-3 sm:px-4">
           <div className="block-panel flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2">
-            <span className="pixel-font shrink-0 whitespace-nowrap rounded bg-[var(--gold)] px-4 py-1.5 text-sm font-bold text-black">
+            <span className="pixel-font shrink-0 whitespace-nowrap rounded bg-[var(--gold)] px-2.5 py-1 text-xs font-bold text-black sm:px-3 sm:text-sm">
               👁 朋友觀看模式（唯讀）
             </span>
             <span className="text-sm text-[var(--dim)]">
@@ -2032,7 +2179,7 @@ export function App() {
           </label>
           <button
             type="button"
-            className="block-btn ml-auto min-w-48 shrink-0 whitespace-nowrap bg-[var(--gold)] px-5 py-1.5 text-sm text-black"
+            className="block-btn ml-auto shrink-0 whitespace-nowrap bg-[var(--gold)] px-2.5 py-1 text-xs text-black sm:px-3 sm:text-sm"
             onClick={() => setSpectatorMode(true)}
           >
             👁 朋友觀看模式（唯讀）
