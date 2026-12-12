@@ -240,3 +240,71 @@ body {
   .beam-charge, .beam-fire, .explosion-pop, .particle-fly,
   .cockpit-shake, .flash-fade, .rainbow-hue { animation: none; }
 }
+
+/* Cockpit bridge window: flowing starfield, drifting asteroids, accretion
+   disk rotation, console lights, crew arms working, weapon slider.
+   Transform/opacity only; all disabled under prefers-reduced-motion. */
+@keyframes star-drift {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+.star-drift-slow { animation: star-drift 90s linear infinite; }
+.star-drift-fast { animation: star-drift 38s linear infinite; }
+@keyframes asteroid-drift {
+  0% { transform: translate(0, 0) rotate(0deg); }
+  50% { transform: translate(-26px, 10px) rotate(140deg); }
+  100% { transform: translate(0, 0) rotate(360deg); }
+}
+.asteroid-drift { animation: asteroid-drift 18s ease-in-out infinite; }
+@keyframes accretion-spin {
+  from { transform: rotate(0deg) scaleY(0.62); }
+  to { transform: rotate(360deg) scaleY(0.62); }
+}
+.accretion-spin { animation: accretion-spin 9s linear infinite; }
+@keyframes console-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+.console-blink { animation: console-blink 1.6s ease-in-out infinite; }
+@keyframes console-arm {
+  from { transform: rotate(-7deg); }
+  to { transform: rotate(9deg); }
+}
+.console-arm {
+  transform-box: fill-box;
+  animation: console-arm 0.55s ease-in-out infinite alternate;
+}
+.console-arm-alt { animation-delay: -0.28s; }
+.weapon-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 14px;
+  border-radius: 999px;
+  border: 2px solid #000;
+  background: linear-gradient(90deg, #2c7be5, #f2c94c, #e03131);
+  outline-offset: 3px;
+}
+.weapon-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 3px solid #000;
+  background: radial-gradient(circle at 38% 32%, #ffffff, #cfe8ff 55%, #5a7dff);
+  box-shadow: 0 3px 0 rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+}
+.weapon-slider::-moz-range-thumb {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 3px solid #000;
+  background: radial-gradient(circle at 38% 32%, #ffffff, #cfe8ff 55%, #5a7dff);
+  box-shadow: 0 3px 0 rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+}
+@media (prefers-reduced-motion: reduce) {
+  .star-drift-slow, .star-drift-fast, .asteroid-drift,
+  .accretion-spin, .console-blink, .console-arm { animation: none; }
+}

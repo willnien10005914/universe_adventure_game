@@ -51,6 +51,14 @@ export type ExplorationTask = {
     inviteCost: Record<string, number>;
     stayDays: number;
   } | null;
+  // v10 nearby-scan metadata: how far the body is, which way to deviate,
+  // how hard the landing is, what feedstock it likely holds, and the
+  // engine-fuel units landing there will burn. Legacy tasks get defaults.
+  distanceKm?: number;
+  bearing?: string;
+  difficulty?: string;
+  estResource?: string;
+  fuelCost?: number;
 };
 
 /** Derived display status: an unstarted task past its deadline is queued. */

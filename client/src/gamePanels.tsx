@@ -988,8 +988,8 @@ function HeroOfferCard(props: {
   );
 }
 
-export function ExplorationPanel(props: { state: State; catalog: Catalog; nowMs: number }) {
-  const { state, catalog, nowMs } = props;
+export function ExplorationPanel(props: { state: State; catalog: Catalog; nowMs: number; fuelInfo: Data["fuelInfo"] }) {
+  const { state, catalog, nowMs, fuelInfo } = props;
   const [notice, setNotice] = useState("");
   const [sizeByTask, setSizeByTask] = useState<Record<string, number>>({});
   const queryClient = useQueryClient();
@@ -1017,7 +1017,7 @@ export function ExplorationPanel(props: { state: State; catalog: Catalog; nowMs:
 
   return (
     <section aria-label="探險任務：數迴解謎" className="block-panel mt-3 p-3">
-      <h2 className="pixel-font text-lg font-bold">🪨 探險任務（數迴解謎）</h2>
+      <h2 className="pixel-font text-lg font-bold">🔭 AI 附近探測・探險任務（數迴解謎）</h2>
       <p className="mt-0.5 flex h-5 items-center gap-3 overflow-hidden text-sm whitespace-nowrap">
         {queuedCount > 0 && <span className="font-bold text-[var(--gold)]">待處理 {queuedCount} 個</span>}
         {state.explorationSolvedCount > 0 && (
@@ -1028,10 +1028,76 @@ export function ExplorationPanel(props: { state: State; catalog: Catalog; nowMs:
         )}
       </p>
       <p className="mt-1 text-sm text-[var(--dim)]">
-        遇到小行星／小星球時才會出現探險機會。<strong className="text-[var(--accent)]">1 小時內降落探險</strong>完成數迴可得完整物資；
-        超過 1 小時沒降落，任務會自動存入<strong className="text-[var(--gold)]">待處理清單</strong>，之後回來再玩、物資減半，不會消失。
+        AI 會依目前位置與航向探測附近小行星／小星球並列出候選清單，你選一個才偏航前往（每 3–6 小時自動探測，也可手動掃描，耗電力 8、冷卻 15 分鐘）。
+        <strong className="text-[var(--accent)]">偵測後 1 小時內降落探險</strong>完成數迴可得完整物資＋燃料原料；
+        超過 1 小時，任務存入<strong className="text-[var(--gold)]">待處理清單</strong>，之後再玩、物資減半。候選天體 6 小時後飛離探測範圍。
+        降落依距離扣引擎燃料：目前可用 <strong className="text-[var(--text)]">{Math.floor(fuelInfo.availableUnits)} 單位</strong>，
+        約可探險 <strong className="text-[var(--text)]">{fuelInfo.explorationTrips} 次</strong>。
         航行不會因等待探險而停下（危險小行星事件另行處理、逾時自動繞過）。
       </p>
+      <div className="mt-2 rounded border-2 border-[var(--border)] bg-[var(--surface2)] p-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="pixel-font font-bold">🛰 附近可探險天體清單</h3>
+          <span className="text-xs text-[var(--dim)]">
+            {state.nearbyCandidates.length > 0
+              ? `掃到 ${state.nearbyCandidates.length} 個候選・下次自動探測約 ${fmtClock(state.nextExplorationAt)}`
+              : `目前沒有候選・下次自動探測約 ${fmtClock(state.nextExplorationAt)}`}
+          </span>
+          <button
+            type="button"
+            disabled={mut.isPending || (state.resources.power ?? 0) < 8}
+            aria-label="AI 探測附近小行星（耗電力 8）"
+            className="block-btn ml-auto bg-[var(--gold)] px-3 py-1.5 text-sm text-black"
+            onClick={() => mut.mutate(async () => await api.scanNearby({}))}
+          >
+            🔭 AI 探測附近（電力 -8）
+          </button>
+        </div>
+        {state.nearbyCandidates.length === 0 ? (
+          <p className="mt-2 text-sm text-[var(--dim)]">
+            附近暫時沒有可探險的小行星／小星球。下次自動探測約 {fmtClock(state.nextExplorationAt)}，
+            或按上方按鈕立即手動掃描（耗電力 8，冷卻 15 分鐘）。
+          </p>
+        ) : (
+          <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {state.nearbyCandidates.map((c) => {
+              const timely = nowMs <= c.detectedAt + 3600_000;
+              const hero = c.heroOffer ? catalog.heroes.find((h) => h.id === c.heroOffer!.heroId) : undefined;
+              const canAffordFuel = fuelInfo.availableUnits >= c.fuelCost;
+              return (
+                <div key={c.id} className={`rounded border-2 p-2.5 ${timely ? "border-[var(--accent)]" : "border-[var(--gold)]"} bg-[var(--bg)]`}>
+                  <p className="font-bold">
+                    {c.sourceKind === "planet" ? "🪐" : "☄️"} {c.sourceName}
+                  </p>
+                  <ul className="mt-1 space-y-0.5 text-sm text-[var(--dim)]">
+                    <li>距離：{c.bearing}約 {c.distanceKm.toLocaleString()} km</li>
+                    <li>類型：{c.typeHint}（剪影，降落後揭曉風格）</li>
+                    <li>預估資源：<span className="text-[var(--text)]">{c.estResource}</span></li>
+                    <li>探險難度：{c.difficulty}・降落耗燃料 <strong className={canAffordFuel ? "text-[var(--accent)]" : "text-[var(--red)]"}>{c.fuelCost} 單位</strong></li>
+                    <li>
+                      {timely
+                        ? `⚡ 即時加成：剩 ${fmtCountdown(c.detectedAt + 3600_000 - nowMs)} 降落得完整物資`
+                        : "🕐 已逾即時窗口：選擇後存入待處理，物資減半"}
+                      ・{fmtCountdown(c.expiresAt - nowMs)} 後飛離
+                    </li>
+                    {hero && <li className="font-bold text-[var(--gold)]">🦸 {hero.name}訊號在此，探險可邀請上船</li>}
+                    {!canAffordFuel && <li className="font-bold text-[var(--red)]">燃料不足以降落（可用 {Math.floor(fuelInfo.availableUnits)}），先精煉／充電／補給</li>}
+                  </ul>
+                  <button
+                    type="button"
+                    disabled={mut.isPending}
+                    aria-label={`選擇偏航探險 ${c.sourceName}`}
+                    className="block-btn mt-2 w-full bg-[var(--accent)] px-3 py-2 text-sm text-[var(--on-accent)]"
+                    onClick={() => mut.mutate(async () => await api.chooseNearby({ candidateId: c.id }))}
+                  >
+                    🧭 偏航前往探險
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
       <p className="mt-1 text-sm text-[var(--dim)]">
         數迴規則：點格線的邊畫線，把所有線連成<strong className="text-[var(--text)]">一條不交叉、不分支的迴路</strong>；
         格內數字 = 該格四邊被迴路包圍的邊數。用 ✕ 模式標記確定不畫的邊（電腦右鍵也可放 ✕）。
@@ -1046,8 +1112,7 @@ export function ExplorationPanel(props: { state: State; catalog: Catalog; nowMs:
 
       {tasks.length === 0 && (
         <p className="mt-3 rounded border-2 border-dashed border-[var(--border)] px-3 py-3 text-sm text-[var(--dim)]">
-          目前沒有探險任務。航行或停靠期間偵測到附近的小行星／小星球時，這裡會出現探險機會
-          {state.nextExplorationAt > nowMs && <>（預計下次探測約 {fmtClock(state.nextExplorationAt)}）</>}。
+          目前沒有已選擇的探險任務。從上方附近清單選一個天體偏航前往，或等下次自動探測（約 {fmtClock(state.nextExplorationAt)}）。
         </p>
       )}
 
@@ -1103,7 +1168,13 @@ export function ExplorationPanel(props: { state: State; catalog: Catalog; nowMs:
                       ⚡ 即時探險加成：剩 {fmtCountdown(task.deadlineAt - nowMs)} 降落得完整物資
                     </span>
                   )}
-                  <span className="text-xs text-[var(--dim)]">發現於 {fmtClock(task.createdAt)}・尚未探險（剪影，降落後揭曉風格）</span>
+                  <span className="text-xs text-[var(--dim)]">
+                    發現於 {fmtClock(task.createdAt)}・尚未探險（剪影，降落後揭曉風格）
+                    {task.distanceKm ? `・${task.bearing ?? ""}約 ${task.distanceKm.toLocaleString()} km` : ""}
+                    {task.difficulty ? `・難度${task.difficulty}` : ""}
+                    {task.estResource ? `・預估${task.estResource}` : ""}
+                    ・降落耗燃料 {task.fuelCost ?? 15} 單位（可用 {Math.floor(fuelInfo.availableUnits)}）
+                  </span>
                 </div>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <span className="text-sm text-[var(--dim)]">數迴尺寸：</span>
@@ -1124,15 +1195,20 @@ export function ExplorationPanel(props: { state: State; catalog: Catalog; nowMs:
                 <div className="mt-2 flex flex-wrap gap-2">
                   <button
                     type="button"
-                    disabled={mut.isPending || !!active}
-                    aria-label={`降落探險 ${task.sourceName}`}
+                    disabled={mut.isPending || !!active || fuelInfo.availableUnits < (task.fuelCost ?? 15)}
+                    aria-label={`降落探險 ${task.sourceName}（耗燃料 ${task.fuelCost ?? 15} 單位）`}
                     className="block-btn bg-[var(--accent)] px-4 py-2 text-[var(--on-accent)]"
                     onClick={() =>
                       mut.mutate(async () => await api.startExploration({ taskId: task.id, size }))
                     }
                   >
-                    🚀 降落探險（{size}×{size} 數迴）
+                    🚀 降落探險（{size}×{size} 數迴・燃料 -{task.fuelCost ?? 15}）
                   </button>
+                  {fuelInfo.availableUnits < (task.fuelCost ?? 15) && (
+                    <span className="self-center text-xs font-bold text-[var(--red)]">
+                      燃料不足：先在休息室精煉原料／等太陽能充電，或呼叫補給
+                    </span>
+                  )}
                   {!queued && (
                     <button
                       type="button"

@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { api, type ApiResponse } from "./api";
 import { ExplorationPanel, HeroIcon, heroFactors } from "./gamePanels";
+import { FuelPanel, FuelSummary } from "./fuelPanels";
 import { SurvivalPanel, drawPlanet } from "./survivalPanels";
 import { CockpitScreen } from "./cockpit";
 import { LoungeScene } from "./lounge";
@@ -13,13 +14,15 @@ type State = Data["state"];
 type Catalog = Data["catalog"];
 
 const RESOURCE_LABELS: Record<string, string> = {
-  food: "食物", water: "飲用水", oxygen: "氧氣", fuel: "燃料", power: "電力",
+  food: "食物", water: "飲用水", oxygen: "氧氣", power: "電力",
+  kerosene: "汽油／煤油", methane: "甲烷／瓦斯", lox: "液氧", xenon: "氙／氬推進劑",
+  waste: "有機廢棄物", crude: "原油類原料",
   medicine: "醫療", parts: "零件", seeds: "種子", drill: "採礦鑽頭",
   armorplate: "裝甲板", laserparts: "雷射組件", missiles: "飛彈",
   comms: "通訊陣列", books: "娛樂書籍",
 };
 const ELEMENT_LABELS: Record<string, string> = {
-  he3: "氦-3", rareMetal: "稀有金屬", iron: "鐵礦", hydrogen: "氫燃料",
+  he3: "氦-3", rareMetal: "稀有金屬", iron: "鐵礦", hydrogen: "液氫",
   ice: "水冰", antimatter: "反物質", exotic: "奇異物質",
 };
 // Cabin display metadata: unit, a reference stock level for the bar, and
@@ -29,7 +32,12 @@ const RESOURCE_META: Record<string, { unit: string; ref: number; perDay?: (crew:
   food: { unit: "公斤", ref: 240, perDay: (n, tech) => n * (tech.includes("greenhouse") ? 0.45 : 0.9) },
   water: { unit: "公升", ref: 400, perDay: (n, tech) => n * 2.2 * (tech.includes("recycler") ? 0.5 : 1) },
   oxygen: { unit: "公斤", ref: 200, perDay: (n, tech) => n * 0.84 * (tech.includes("recycler") ? 0.5 : 1) },
-  fuel: { unit: "單位", ref: 600, perDay: () => 0.6 },
+  kerosene: { unit: "單位", ref: 200 },
+  methane: { unit: "單位", ref: 200 },
+  lox: { unit: "單位", ref: 150 },
+  xenon: { unit: "單位", ref: 300 },
+  waste: { unit: "單位", ref: 120 },
+  crude: { unit: "單位", ref: 100 },
   power: { unit: "單位", ref: 180 },
   medicine: { unit: "單位", ref: 20 },
   parts: { unit: "單位", ref: 60 },
@@ -1887,7 +1895,7 @@ export function App() {
           onClick={() => goScreen("lounge")}
         >
           ← 🛋️ 休息室
-          <span className="block text-[11px] font-normal opacity-80">向左滑・船員生活／英雄／植物</span>
+          <span className="block whitespace-nowrap text-[11px] font-normal opacity-80"><span className="sm:hidden">船員生活</span><span className="hidden sm:inline">向左滑・船員生活／英雄／植物</span></span>
         </button>
         <button
           type="button" role="tab" aria-selected={screen === "main"}
@@ -1896,7 +1904,7 @@ export function App() {
           onClick={() => goScreen("main")}
         >
           🗺️ 主畫面
-          <span className="block text-[11px] font-normal opacity-80">宇宙地圖・任務控制</span>
+          <span className="block whitespace-nowrap text-[11px] font-normal opacity-80"><span className="sm:hidden">地圖・控制</span><span className="hidden sm:inline">宇宙地圖・任務控制</span></span>
         </button>
         <button
           type="button" role="tab" aria-selected={screen === "cockpit"}
@@ -1905,8 +1913,9 @@ export function App() {
           onClick={() => goScreen("cockpit")}
         >
           🎛️ 座艙 →
-          <span className="block text-[11px] font-normal opacity-80">
-            向右推・武器瞄準{alienAlert ? "・⚠ 攻擊中！" : ""}
+          <span className="block whitespace-nowrap text-[11px] font-normal opacity-80">
+            <span className="sm:hidden">武器瞄準{alienAlert ? "・⚠！" : ""}</span>
+            <span className="hidden sm:inline">向右推・武器瞄準{alienAlert ? "・⚠ 攻擊中！" : ""}</span>
           </span>
         </button>
       </div>
@@ -1917,8 +1926,9 @@ export function App() {
             className={`h-2.5 w-2.5 rounded-full border border-black ${screen === id ? "bg-[var(--gold)]" : "bg-[var(--border)]"}`}
           />
         ))}
-        <span className="ml-2 text-[11px] text-[var(--dim)]">
-          從畫面邊緣左右滑、點頁籤或按方向鍵切換（地圖拖曳不會誤觸）
+        <span className="ml-2 whitespace-nowrap text-[11px] text-[var(--dim)]">
+          <span className="sm:hidden">邊緣左右滑或點頁籤切換</span>
+          <span className="hidden sm:inline">從畫面邊緣左右滑、點頁籤或按方向鍵切換（地圖拖曳不會誤觸）</span>
         </span>
       </div>
     </nav>
@@ -1958,29 +1968,40 @@ export function App() {
         <SafeAreaTopScrim backgroundColor="var(--bg)" />
         {edgeButtons}
         <main className="mx-auto max-w-3xl px-3 pb-10 pt-3 sm:px-4">
-          <div className="block-panel flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2">
-            <span className="pixel-font shrink-0 whitespace-nowrap rounded bg-[var(--gold)] px-2.5 py-1 text-xs font-bold text-black sm:px-3 sm:text-sm">
-              👁 朋友觀看模式（唯讀）
-            </span>
-            <span className="text-sm text-[var(--dim)]">
-              台北 <span className="pixel-font">{fmtClock(new Date(nowMs), "Asia/Taipei")}</span>・每 15 秒自動更新
-            </span>
-            <button
-              type="button"
-              className="block-btn ml-auto shrink-0 whitespace-nowrap bg-[var(--surface2)] px-3 py-1.5 text-sm"
-              onClick={() => query.refetch()}
-            >
-              立即更新進度
-            </button>
-            {!spectatorLocked && (
+          <div className="block-panel flex flex-col gap-2 px-2.5 py-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4 sm:gap-y-2 sm:px-3">
+            <div className="flex items-center gap-2 sm:contents">
+              <span className="pixel-font shrink-0 whitespace-nowrap rounded bg-[var(--gold)] px-2 py-1 text-[11px] font-bold text-black sm:px-3 sm:text-sm">
+                <span className="sm:hidden">👁 朋友觀看（唯讀）</span>
+                <span className="hidden sm:inline">👁 朋友觀看模式（唯讀）</span>
+              </span>
+              <span className="ml-auto whitespace-nowrap text-[11px] text-[var(--dim)] sm:ml-0 sm:text-sm">
+                台北 <span className="pixel-font">{fmtClock(new Date(nowMs), "Asia/Taipei")}</span>
+                <span className="sm:hidden">・每15秒更新</span>
+                <span className="hidden sm:inline">・每 15 秒自動更新</span>
+              </span>
+            </div>
+            <div className="flex items-center gap-2 sm:contents">
               <button
                 type="button"
-                className="block-btn shrink-0 whitespace-nowrap bg-[var(--bg)] px-3 py-1.5 text-sm"
-                onClick={() => setSpectatorMode(false)}
+                aria-label="立即更新進度"
+                className="block-btn min-h-10 flex-1 shrink-0 whitespace-nowrap bg-[var(--surface2)] px-3 py-1.5 text-sm sm:ml-auto sm:min-h-9 sm:flex-none"
+                onClick={() => query.refetch()}
               >
-                回到操控模式
+                <span className="sm:hidden">立即更新</span>
+                <span className="hidden sm:inline">立即更新進度</span>
               </button>
-            )}
+              {!spectatorLocked && (
+                <button
+                  type="button"
+                  aria-label="回到操控模式"
+                  className="block-btn min-h-10 flex-1 shrink-0 whitespace-nowrap bg-[var(--bg)] px-3 py-1.5 text-sm sm:min-h-9 sm:flex-none"
+                  onClick={() => setSpectatorMode(false)}
+                >
+                  <span className="sm:hidden">回到操控</span>
+                  <span className="hidden sm:inline">回到操控模式</span>
+                </button>
+              )}
+            </div>
           </div>
           {query.error && (
             <div role="alert" className="block-panel mt-3 px-3 py-2 text-sm">
@@ -1997,6 +2018,9 @@ export function App() {
               <section aria-label="船員 OS 近期對話" className="block-panel mt-3 p-3">
                 <CrewOsPanel entries={data?.crewOs ?? []} />
               </section>
+              {data && (
+                <FuelPanel state={state} catalog={catalog} fuelInfo={data.fuelInfo} nowMs={nowMs} fetchedAt={query.dataUpdatedAt} readOnly />
+              )}
             </div>
           )}
           {screen === "cockpit" && (
@@ -2004,6 +2028,10 @@ export function App() {
               <CockpitScreen
                 state={state} catalog={catalog} nowMs={nowMs} readOnly
                 onNotice={setNotice} onGoMain={() => goScreen("main")}
+                traveledKm={traveledKm} etaRealMs={etaRealMs}
+                remainingGameSec={remainingGameSec}
+                effectiveSpeedKmS={effectiveSpeedKmS}
+                fuelInfo={data?.fuelInfo} crewOs={data?.crewOs ?? []}
               />
             </div>
           )}
@@ -2046,6 +2074,7 @@ export function App() {
             />
             <p className="mt-1 text-xs text-[var(--dim)]">觀看模式可看飛行路徑、已探險清單與寶物點，但不能操作搖桿或航向。</p>
           </section>
+          {data && <FuelSummary state={state} catalog={catalog} fuelInfo={data.fuelInfo} />}
           <section aria-label="船員與船體" className="block-panel mt-3 p-3">
             <h2 className="pixel-font font-bold">🛸 船員與船體</h2>
             <p className="mt-1 text-sm text-[var(--dim)]">
@@ -2147,43 +2176,50 @@ export function App() {
       )}
 
       <main className="mx-auto max-w-6xl px-3 pb-10 pt-3 sm:px-4">
-        {/* status bar */}
-        <div className="block-panel flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2">
-          <span className="pixel-font rounded bg-[var(--accent)] px-2 py-1 text-sm font-bold text-[var(--on-accent)]">
-            🎮 全開放控制
-          </span>
-          <span className="text-sm">
-            台北 <span className="pixel-font font-bold">{fmtClock(new Date(nowMs), "Asia/Taipei")}</span>
-          </span>
-          <span className="text-sm text-[var(--dim)]">
-            UTC <span className="pixel-font">{fmtClock(new Date(nowMs), "UTC")}</span>
-          </span>
-          <label className="flex items-center gap-1 text-sm">
-            時間倍率
-            <select
-              aria-label="時間倍率"
-              value={state.phase === "prelaunch" ? setupSpeed : state.speed}
-              className="rounded border-2 border-[var(--border)] bg-[var(--surface2)] px-2 py-1 disabled:opacity-40"
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                if (state.phase === "prelaunch") setSetupSpeed(v);
-                else run(async () => await api.setSpeed({ speed: v }));
-              }}
+        {/* status bar: two tidy rows on phones (status+Taipei time, then
+            speed+friend-view), one row with full labels on desktop */}
+        <div className="block-panel flex flex-col gap-2 px-2.5 py-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4 sm:gap-y-2 sm:px-3">
+          <div className="flex items-center gap-2 sm:contents">
+            <span className="pixel-font shrink-0 whitespace-nowrap rounded bg-[var(--accent)] px-2 py-1 text-xs font-bold text-[var(--on-accent)] sm:text-sm">
+              🎮 全開放控制
+            </span>
+            <span className="ml-auto whitespace-nowrap text-xs sm:ml-0 sm:text-sm">
+              台北 <span className="pixel-font font-bold">{fmtClock(new Date(nowMs), "Asia/Taipei")}</span>
+            </span>
+            <span className="hidden whitespace-nowrap text-sm text-[var(--dim)] sm:inline">
+              UTC <span className="pixel-font">{fmtClock(new Date(nowMs), "UTC")}</span>
+            </span>
+          </div>
+          <div className="flex items-center gap-2 sm:contents">
+            <label className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs sm:text-sm">
+              時間倍率
+              <select
+                aria-label="時間倍率"
+                value={state.phase === "prelaunch" ? setupSpeed : state.speed}
+                className="min-h-10 w-28 rounded border-2 border-[var(--border)] bg-[var(--surface2)] px-1.5 py-1 text-sm disabled:opacity-40 sm:min-h-9 sm:w-auto sm:px-2"
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (state.phase === "prelaunch") setSetupSpeed(v);
+                  else run(async () => await api.setSpeed({ speed: v }));
+                }}
+              >
+                {catalog.speeds.map((s) => (
+                  <option key={s} value={s}>
+                    {s}x{s === 1 ? "（真實時間）" : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              aria-label="朋友觀看模式（唯讀）"
+              className="block-btn ml-auto min-h-10 shrink-0 whitespace-nowrap bg-[var(--gold)] px-3 py-1.5 text-sm text-black sm:min-h-9"
+              onClick={() => setSpectatorMode(true)}
             >
-              {catalog.speeds.map((s) => (
-                <option key={s} value={s}>
-                  {s}x{s === 1 ? "（真實時間）" : ""}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button
-            type="button"
-            className="block-btn ml-auto shrink-0 whitespace-nowrap bg-[var(--gold)] px-2.5 py-1 text-xs text-black sm:px-3 sm:text-sm"
-            onClick={() => setSpectatorMode(true)}
-          >
-            👁 朋友觀看模式（唯讀）
-          </button>
+              <span className="sm:hidden">👁 朋友觀看</span>
+              <span className="hidden sm:inline">👁 朋友觀看模式（唯讀）</span>
+            </button>
+          </div>
         </div>
 
         {query.error && (
@@ -2660,11 +2696,14 @@ export function App() {
               })}
             </div>
             <p className="mt-2 text-xs text-[var(--dim)]">
-              目前引擎：{engine?.name}（{engine && engine.speedKmS >= 1000 ? `${(engine.speedKmS / 299792.458).toFixed(2)} 倍光速` : `${engine?.speedKmS} km/s`}）
+              目前引擎：{engine?.name}（吃{engine?.fuelLabel}・{engine && engine.speedKmS >= 1000 ? `${(engine.speedKmS / 299792.458).toFixed(2)} 倍光速` : `${engine?.speedKmS} km/s`}）
               {beta > 0.01 && `・船員時間流速為地球的 ${dilation.toFixed(3)} 倍`}
               ・物資條以 30 天用量（消耗品）或參考存量為滿格。
             </p>
           </section>
+        )}
+        {state.phase !== "prelaunch" && data && (
+          <FuelPanel state={state} catalog={catalog} fuelInfo={data.fuelInfo} nowMs={nowMs} fetchedAt={query.dataUpdatedAt} />
         )}
 
         </div>
@@ -2675,12 +2714,19 @@ export function App() {
           <CockpitScreen
             state={state} catalog={catalog} nowMs={nowMs} readOnly={false}
             onNotice={setNotice} onGoMain={() => goScreen("main")}
+            traveledKm={traveledKm} etaRealMs={etaRealMs}
+            remainingGameSec={remainingGameSec}
+            effectiveSpeedKmS={effectiveSpeedKmS}
+            fuelInfo={data?.fuelInfo} crewOs={data?.crewOs ?? []}
           />
         </div>
         )}
 
         {screen === "main" && (
         <div key="main2" className="screen-enter" style={{ "--screen-from": `${screenFrom}px` } as React.CSSProperties}>
+        {state.phase !== "prelaunch" && data && (
+          <FuelSummary state={state} catalog={catalog} fuelInfo={data.fuelInfo} />
+        )}
         {state.phase !== "prelaunch" && (
           <SurvivalPanel state={state} catalog={catalog} nowMs={nowMs} />
         )}
@@ -2730,7 +2776,7 @@ export function App() {
                   className={`block-btn p-3 text-left ${engineId === e.id ? "bg-[var(--accent)] text-[var(--on-accent)]" : "bg-[var(--surface2)]"}`}
                 >
                   <span className="block font-bold">{e.name}</span>
-                  <span className="pixel-font block text-sm">{e.speedKmS} km/s</span>
+                  <span className="pixel-font block text-sm">{e.speedKmS} km/s・吃{e.fuelLabel}・巡航 {e.cruisePerDay}/日</span>
                   <span className="block text-xs opacity-80">
                     到月球約 {fmtDuration(384400 / e.speedKmS)}・到火星約 {fmtDuration(225_000_000 / e.speedKmS)}
                   </span>
@@ -2994,7 +3040,7 @@ export function App() {
               </div>
             </div>
 
-            <ExplorationPanel state={state} catalog={catalog} nowMs={nowMs} />
+            {data && <ExplorationPanel state={state} catalog={catalog} nowMs={nowMs} fuelInfo={data.fuelInfo} />}
           </>
         )}
 

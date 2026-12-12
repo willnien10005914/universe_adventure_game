@@ -29,23 +29,54 @@ type ExplorationTask,
 const C_KM_S = 299_792.458;
 
 export const ENGINES = [
-  { id: "chem", name: "化學火箭引擎", speedKmS: 11, initial: true, desc: "可靠的傳統推進，台北發射台的標準配備。" },
-  { id: "sail", name: "太陽光帆", speedKmS: 24, initial: true, desc: "不耗燃料，靠陽光推著走，離太陽越遠越慢。" },
-  { id: "ion", name: "離子引擎", speedKmS: 32, initial: true, desc: "推力小但極省燃料，長途巡航的好選擇。" },
-  { id: "nuclear", name: "核熱引擎", speedKmS: 55, initial: true, desc: "反應爐加熱推進劑，初始引擎中最快，也最重。" },
-  { id: "fusion", name: "核融合引擎", speedKmS: 0.05 * C_KM_S, initial: false, desc: "以月球氦-3 為燃料，0.05 倍光速。" },
-  { id: "antimatter", name: "反物質引擎", speedKmS: 0.7 * C_KM_S, initial: false, desc: "反物質湮滅推進，0.7 倍光速；船員時間會明顯變慢（相對論時間膨脹）。" },
-  { id: "warp", name: "曲速引擎（科幻）", speedKmS: 10 * C_KM_S, initial: false, desc: "以奇異物質扭曲時空，等效 10 倍光速。此為科幻設定，現實物理不允許。" },
+  { id: "chem", name: "化學火箭引擎", speedKmS: 11, initial: true, fuelLabel: "汽油／煤油或甲烷瓦斯＋液氧", cruisePerDay: 2.5, desc: "可靠的傳統推進，台北發射台的標準配備。燒汽油／煤油或甲烷瓦斯，配液氧助燃；廢棄物可產甲烷、水電解可產液氧。" },
+  { id: "sail", name: "太陽光帆", speedKmS: 24, initial: true, fuelLabel: "陽光＋電力（姿態推進）", cruisePerDay: 0.4, desc: "不燒推進劑，靠陽光推著走，機動只耗少量電力；離太陽越遠太陽能越弱。" },
+  { id: "ion", name: "離子引擎", speedKmS: 32, initial: true, fuelLabel: "氙／氬推進劑＋電力（太陽能）", cruisePerDay: 0.6, desc: "推力小但極省推進劑：吃氙／氬加電力，長途巡航的好選擇。氙不足時可用電力電漿模式代替（耗電加倍）。" },
+  { id: "nuclear", name: "核熱引擎", speedKmS: 55, initial: true, fuelLabel: "液氫（反應爐加熱）＋少量電力", cruisePerDay: 1.2, desc: "反應爐加熱液氫噴出，初始引擎中最快，也最重；液氫可由水電解或甲烷重組取得，水也可當備用推進劑。" },
+  { id: "fusion", name: "核融合引擎", speedKmS: 0.05 * C_KM_S, initial: false, fuelLabel: "氦-3／氘＋電力", cruisePerDay: 0.4, desc: "以月球氦-3 為燃料，0.05 倍光速；每單位航行只燒極少量氦-3。" },
+  { id: "antimatter", name: "反物質引擎", speedKmS: 0.7 * C_KM_S, initial: false, fuelLabel: "反物質＋電力", cruisePerDay: 0.3, desc: "反物質湮滅推進，0.7 倍光速；船員時間會明顯變慢（相對論時間膨脹）。" },
+  { id: "warp", name: "曲速引擎（科幻）", speedKmS: 10 * C_KM_S, initial: false, fuelLabel: "奇異物質＋電力", cruisePerDay: 0.5, desc: "以奇異物質扭曲時空，等效 10 倍光速。此為科幻設定，現實物理不允許。" },
+] as const;
+
+// v10 fuel kinds. Inventory is split by kind: resources hold the bulk
+// fuels/feedstocks, elements hold the exotic ones (he3/antimatter/exotic/
+// hydrogen/ice already lived there). Only the current engine's compatible
+// kinds burn; the rest stockpile for refining or a future engine/ship.
+export const FUEL_KINDS = [
+  { id: "kerosene", name: "汽油／煤油", icon: "⛽", store: "resources", desc: "化學引擎燃料，由原油類原料精煉。" },
+  { id: "methane", name: "甲烷／瓦斯", icon: "🔥", store: "resources", desc: "化學引擎燃料，船員與飛船有機廢棄物厭氧分解可產。" },
+  { id: "lox", name: "液氧", icon: "🧊", store: "resources", desc: "化學引擎助燃劑，水電解可產；氧氣存量也可應急代替。" },
+  { id: "xenon", name: "氙／氬推進劑", icon: "💨", store: "resources", desc: "離子引擎推進劑，小行星與補給可取得；不足時電力電漿模式代替。" },
+  { id: "hydrogen", name: "液氫", icon: "🎈", store: "elements", desc: "核熱引擎推進劑，水電解或甲烷重組可產，氣態行星富含。" },
+  { id: "he3", name: "氦-3", icon: "☀️", store: "elements", desc: "核融合引擎燃料，月壤與探險可取得。" },
+  { id: "antimatter", name: "反物質", icon: "✨", store: "elements", desc: "反物質引擎燃料，極稀有。" },
+  { id: "exotic", name: "奇異物質", icon: "🌀", store: "elements", desc: "曲速引擎燃料，黑洞周邊與水晶天體可採集。" },
+  { id: "power", name: "電力", icon: "🔋", store: "resources", desc: "太陽能板充電，離子／光帆／武器／精煉都要用；離太陽越遠產量越低。" },
+  { id: "waste", name: "有機廢棄物", icon: "♻️", store: "resources", desc: "船員生活與飛船運作每天產生，可分解成甲烷瓦斯。" },
+  { id: "crude", name: "原油類原料", icon: "🛢️", store: "resources", desc: "碳氫化合物原料，探險碳質小行星可取得，可精煉成汽油／煤油與甲烷。" },
+  { id: "ice", name: "水冰", icon: "❄️", store: "elements", desc: "融化成水，或電解成液氫＋液氧。" },
+] as const;
+const fuelKindOf = (id: string) => FUEL_KINDS.find((k) => k.id === id);
+
+// Refining recipes: inputs/outputs are per batch. Conversion improves
+// with 高效回收系統 (waste) and 燃料精煉廠 (all, +40% output, half time).
+export const REFINE_RECIPES = [
+  { id: "wasteToMethane", name: "廢棄物分解產甲烷", icon: "♻️", hours: 6, inputs: { waste: 10 }, outputs: { methane: 3.2 }, desc: "船員與飛船有機廢棄物厭氧分解成甲烷瓦斯（化學引擎燃料）。研發高效回收系統產量提升至 5。" },
+  { id: "electrolysis", name: "水電解產氫氧", icon: "⚡", hours: 8, inputs: { water: 20, power: 10 }, outputs: { hydrogen: 6, lox: 8 }, desc: "太陽能電力把水電解成液氫（核熱引擎）＋液氧（化學引擎助燃劑）。" },
+  { id: "iceMelt", name: "水冰融化電解", icon: "❄️", hours: 8, inputs: { ice: 1, power: 8 }, outputs: { water: 25, hydrogen: 4, lox: 5 }, desc: "探險取得的水冰融化補水，再電解一部分成液氫與液氧。" },
+  { id: "crudeRefine", name: "原油精煉汽油", icon: "🛢️", hours: 10, inputs: { crude: 10, power: 6 }, outputs: { kerosene: 7, methane: 2 }, desc: "碳氫原料分餾成汽油／煤油與甲烷瓦斯（化學引擎燃料）。" },
+  { id: "methaneReform", name: "甲烷重組產液氫", icon: "🎈", hours: 8, inputs: { methane: 10, water: 10 }, outputs: { hydrogen: 8 }, desc: "甲烷瓦斯蒸氣重組為液氫，供核熱引擎使用。" },
+  { id: "gasSeparate", name: "氣體分離產氙", icon: "💨", hours: 12, inputs: { methane: 6, power: 14 }, outputs: { xenon: 4 }, desc: "從船上氣體與回收氣流中分離氙／氬，補充離子引擎推進劑（耗電較高）。" },
 ] as const;
 
 export const ITEMS = [
   { id: "food", name: "太空食物包", unit: "箱", weightKg: 18, maxQty: 40, resource: "food", amount: 30, desc: "每箱約 30 公斤可食份量。" },
   { id: "water", name: "飲用水", unit: "桶", weightKg: 25, maxQty: 40, resource: "water", amount: 50, desc: "每桶 50 公升，回收系統會讓它更耐用。" },
   { id: "oxygen", name: "氧氣瓶", unit: "瓶", weightKg: 14, maxQty: 40, resource: "oxygen", amount: 20, desc: "每瓶 20 公斤氧氣。" },
-  { id: "fuel", name: "推進燃料", unit: "槽", weightKg: 60, maxQty: 20, resource: "fuel", amount: 100, desc: "繞行、逃離與機動都要燒燃料。" },
+  { id: "fuel", name: "引擎燃料組", unit: "槽", weightKg: 60, maxQty: 20, resource: "fuel", amount: 100, desc: "依所選引擎配給相容燃料（化學：煤油／甲烷＋液氧；離子：氙＋電力；核熱：液氫）。繞行、逃離、偏航與探險降落都要燒。" },
   { id: "medicine", name: "醫療包", unit: "組", weightKg: 6, maxQty: 20, resource: "medicine", amount: 5, desc: "治療傷病，維持船員健康。" },
   { id: "parts", name: "備用零件", unit: "箱", weightKg: 22, maxQty: 20, resource: "parts", amount: 10, desc: "維修與研發的基礎材料。" },
-  { id: "solar", name: "太陽能板", unit: "組", weightKg: 30, maxQty: 10, resource: "power", amount: 60, desc: "提供電力儲備，採礦與武器都要用電。" },
+  { id: "solar", name: "太陽能板", unit: "組", weightKg: 30, maxQty: 10, resource: "power", amount: 60, desc: "每組每天依距太陽距離充電，離子引擎、採礦、武器與精煉都要用電。" },
   { id: "seeds", name: "溫室種子", unit: "包", weightKg: 4, maxQty: 10, resource: "seeds", amount: 1, desc: "在船艙溫室種植食物植物，也用於研發太空溫室。" },
   { id: "drill", name: "採礦鑽頭", unit: "組", weightKg: 45, maxQty: 6, resource: "drill", amount: 1, desc: "沒有鑽頭就挖不到元素。" },
   { id: "armorplate", name: "裝甲板", unit: "片", weightKg: 35, maxQty: 12, resource: "armorplate", amount: 1, desc: "研發船體裝甲的材料。" },
@@ -132,7 +163,9 @@ export const TECHS = [
   { id: "laser", name: "雷射武器", desc: "座艙武器：連發低傷、每發耗電力 5，迎戰時不再只靠飛彈。", cost: { laserparts: 2, rareMetal: 1 } },
   { id: "missileSys", name: "飛彈發射系統", desc: "座艙武器升級：飛彈命中半徑與傷害提升，精準鎖定弱點。", cost: { parts: 15, iron: 3 } },
   { id: "greenhouse", name: "太空溫室", desc: "種植成長加速 1.5 倍、收成 +25%，食物消耗減半、士氣提升。", cost: { seeds: 2, parts: 10 } },
-  { id: "recycler", name: "高效回收系統", desc: "水與氧氣消耗減半。", cost: { parts: 20 } },
+  { id: "recycler", name: "高效回收系統", desc: "水與氧氣消耗減半，廢棄物分解產甲烷的產量大幅提升。", cost: { parts: 20 } },
+  { id: "fuelRefinery", name: "燃料精煉廠", desc: "所有精煉轉換產量 +40%、所需時間減半（廢棄物→甲烷、原油→汽油、水→氫氧等）。", cost: { parts: 15, rareMetal: 1 } },
+  { id: "solarArray", name: "高效太陽能陣列", desc: "太陽能充電產量 ×1.8，離太陽遠時也更能撐住離子引擎與精煉用電。", cost: { parts: 12, laserparts: 1 } },
   { id: "fusionEngine", name: "核融合引擎", desc: "以氦-3 驅動，0.05 倍光速。", cost: { he3: 5, rareMetal: 2 } },
   { id: "antimatterEngine", name: "反物質引擎", desc: "0.7 倍光速，船員時間膨脹效應明顯。", cost: { antimatter: 3, rareMetal: 3 } },
   { id: "warpEngine", name: "曲速引擎（科幻）", desc: "等效 10 倍光速，邁向銀河深處。", cost: { exotic: 2, antimatter: 2 } },
@@ -311,6 +344,43 @@ type TemporaryCrew = {
   sourceName: string;
 };
 
+// v10 nearby-scan candidate: an asteroid / small planet the AI scan found
+// near the current position/heading. Choosing one turns it into the same
+// exploration task the random encounters used to create directly — one
+// system, not two. bodyStyle etc. stay server-side until landing.
+type NearbyCandidate = {
+  id: string;
+  sourceKind: "asteroid" | "planet";
+  sourceName: string;
+  distanceKm: number;
+  bearing: string; // 左前方 / 右前方 / 航線旁 …
+  typeHint: string; // 疑似冰質小行星 …
+  estResource: string; // 預估資源（水冰、碳氫原料…）
+  difficulty: string; // 簡單 / 普通 / 困難
+  fuelCost: number; // engine-fuel units to deviate + land
+  detectedAt: number;
+  expiresAt: number;
+  bodyStyle?: string; bodyColor?: string; bodyAccent?: string;
+  bodyDiameterKm?: number; bodyResource?: string; bodyDesc?: string;
+  heroOffer: HeroOffer | null;
+};
+// v10 fuel system bookkeeping. Bulk fuel kinds live in resources/elements;
+// this holds panels, the refining job, scan timing and migration flags.
+type FuelSystem = {
+  migrated: boolean;
+  justMigrated: boolean;
+  solarPanels: number;
+  refining: {
+    recipeId: string; batches: number;
+    outputs: Record<string, number>;
+    startedAtCrewSec: number; readyAtCrewSec: number;
+  } | null;
+  lastNearbyScanAt: number;
+  lowFuelWarned: boolean;
+  totalBurned: number;
+  totalRefined: number;
+};
+
 type State = {
   version: number;
   phase: "prelaunch" | "traveling" | "arrived";
@@ -379,6 +449,9 @@ type State = {
   // neutral, higher = stronger economy = faster Earth rescue ship.
   worldEconomy: { date: string; index: number; summary: string; updatedAt: number } | null;
   earthNews: EarthNews[];
+  // v10: nearby-scan candidates + engine-specific fuel system.
+  nearbyCandidates: NearbyCandidate[];
+  fuelSystem: FuelSystem;
 };
 
 // v9 flight path + treasures + joystick deviation. A path point is tied to
@@ -422,7 +495,7 @@ const CREW_OS_RECENT = 20;
 // Bump when the state shape grows. loadState merges stored JSON over
 // freshState defaults, so missing fields from older saves get defaults,
 // unknown fields are preserved untouched, and no save ever needs a reset.
-const STATE_VERSION = 9;
+const STATE_VERSION = 10;
 // Real-time window to answer a hazard event (asteroid etc.) before the
 // ship auto-bypasses it. Stored as an absolute deadline timestamp so a
 // frozen/backgrounded client or an offline return still resolves it.
@@ -487,6 +560,11 @@ function freshState(now: number): State {
     endReason: null,
     worldEconomy: null,
     earthNews: [],
+    nearbyCandidates: [],
+    fuelSystem: {
+      migrated: false, justMigrated: false, solarPanels: 0, refining: null,
+      lastNearbyScanAt: 0, lowFuelWarned: false, totalBurned: 0, totalRefined: 0,
+    },
   };
 }
 
@@ -560,6 +638,236 @@ function missingText(s: State, cost: Record<string, number>): string | null {
 }
 function deductCost(s: State, cost: Record<string, number>): void {
   for (const [k, v] of Object.entries(cost)) s.resources[k] = res(s, k) - v;
+}
+
+// ------------------------------------------------------- v10 fuel system
+// One "fuel unit" is one unit of engine work (a maneuver, a landing, a
+// cruise day scaled by cruisePerDay). Each engine burns its own compatible
+// kinds at fixed ratios; a couple of emergency substitutes keep a ship
+// from ever being permanently stranded (ion xenon -> power plasma, chem
+// liquid oxygen -> cabin oxygen stock, nuclear hydrogen -> water steam),
+// always at a worse rate. Incompatible stock simply waits for refining
+// or a future engine/ship — it is never deleted.
+type FuelComponent = { kinds: string[]; ratio: number; subKind?: string; subRatio?: number };
+const ENGINE_FUEL: Record<string, FuelComponent[]> = {
+  chem: [
+    { kinds: ["methane", "kerosene"], ratio: 1 },
+    { kinds: ["lox"], ratio: 0.6, subKind: "oxygen", subRatio: 0.6 },
+  ],
+  sail: [{ kinds: ["power"], ratio: 0.4 }],
+  ion: [
+    { kinds: ["power"], ratio: 0.2 },
+    { kinds: ["xenon"], ratio: 1, subKind: "power", subRatio: 2 },
+  ],
+  nuclear: [
+    { kinds: ["hydrogen"], ratio: 1, subKind: "water", subRatio: 2 },
+    { kinds: ["power"], ratio: 0.15 },
+  ],
+  fusion: [
+    { kinds: ["he3"], ratio: 0.02 },
+    { kinds: ["power"], ratio: 0.3 },
+  ],
+  antimatter: [
+    { kinds: ["antimatter"], ratio: 0.01 },
+    { kinds: ["power"], ratio: 0.4 },
+  ],
+  warp: [
+    { kinds: ["exotic"], ratio: 0.01 },
+    { kinds: ["power"], ratio: 0.5 },
+  ],
+};
+const KIND_NAMES: Record<string, string> = {
+  kerosene: "汽油／煤油", methane: "甲烷／瓦斯", lox: "液氧", xenon: "氙／氬推進劑",
+  hydrogen: "液氫", he3: "氦-3", antimatter: "反物質", exotic: "奇異物質",
+  power: "電力", waste: "有機廢棄物", crude: "原油類原料", ice: "水冰",
+  water: "飲用水", oxygen: "氧氣", food: "食物", parts: "零件", seeds: "種子",
+  rareMetal: "稀有金屬", iron: "鐵礦",
+};
+const kindName = (k: string) => KIND_NAMES[k] ?? k;
+function kindStore(k: string): "resources" | "elements" {
+  return fuelKindOf(k)?.store === "elements" || ["rareMetal", "iron"].includes(k)
+    ? "elements" : "resources";
+}
+const kindStock = (s: State, k: string) =>
+  kindStore(k) === "elements" ? elem(s, k) : res(s, k);
+function setKindStock(s: State, k: string, v: number): void {
+  const clamped = Math.max(0, v);
+  if (kindStore(k) === "elements") s.elements[k] = clamped;
+  else s.resources[k] = clamped;
+}
+const powerCap = (s: State) => 180 + (s.fuelSystem?.solarPanels ?? 0) * 60;
+function addKind(s: State, k: string, amt: number): void {
+  if (amt === 0) return;
+  let v = kindStock(s, k) + amt;
+  if (k === "power") v = Math.min(powerCap(s), v);
+  if (k === "waste") v = Math.min(300, v);
+  setKindStock(s, k, v);
+}
+function applyKindRecord(s: State, rec: Record<string, number>): string {
+  const parts: string[] = [];
+  for (const [k, v] of Object.entries(rec)) {
+    if (v <= 0) continue;
+    addKind(s, k, v);
+    parts.push(`${kindName(k)} +${Math.round(v * 10) / 10}`);
+  }
+  return parts.join("、");
+}
+/** Simulate burning `units`: returns the per-kind deduction, or null if
+ *  stock (including emergency substitutes, sharing e.g. power between
+ *  the main and substitute roles) cannot cover it. */
+function burnPlan(s: State, units: number): Record<string, number> | null {
+  const comps = ENGINE_FUEL[s.engineId] ?? ENGINE_FUEL.chem!;
+  const stock = new Map<string, number>();
+  const get = (k: string) => stock.get(k) ?? kindStock(s, k);
+  const used: Record<string, number> = {};
+  for (const c of comps) {
+    let need = units * c.ratio;
+    for (const k of c.kinds) {
+      const take = Math.min(get(k), need);
+      if (take > 0) {
+        stock.set(k, get(k) - take);
+        used[k] = (used[k] ?? 0) + take;
+        need -= take;
+      }
+      if (need <= 1e-9) break;
+    }
+    if (need > 1e-9) {
+      if (!c.subKind || !c.subRatio) return null;
+      const subNeed = (need / c.ratio) * c.subRatio;
+      if (get(c.subKind) < subNeed - 1e-9) return null;
+      stock.set(c.subKind, get(c.subKind) - subNeed);
+      used[c.subKind] = (used[c.subKind] ?? 0) + subNeed;
+    }
+  }
+  return used;
+}
+/** Fuel units the current engine can actually burn right now, by the
+ *  limiting kind (binary search over the exact burn simulation). */
+function fuelAvailable(s: State): number {
+  if (!burnPlan(s, 0.1)) return 0;
+  let lo = 0;
+  let hi = 1;
+  while (burnPlan(s, hi) && hi < 1_000_000) hi *= 2;
+  for (let i = 0; i < 40; i++) {
+    const mid = (lo + hi) / 2;
+    if (burnPlan(s, mid)) lo = mid;
+    else hi = mid;
+  }
+  return Math.floor(lo * 10) / 10;
+}
+/** Burn `units` of engine fuel. All-or-nothing unless partial=true (auto-
+ *  bypass). Returns a human-readable deduction summary, or null. */
+function burnFuel(s: State, units: number, partial = false): { burned: number; detail: string } | null {
+  const avail = fuelAvailable(s);
+  const burn = partial ? Math.min(units, avail) : units;
+  if (burn <= 0) return null;
+  const used = burnPlan(s, burn);
+  if (!used) return null;
+  for (const [k, v] of Object.entries(used)) setKindStock(s, k, kindStock(s, k) - v);
+  s.fuelSystem.totalBurned += burn;
+  const detail = Object.entries(used)
+    .map(([k, v]) => `${kindName(k)} -${Math.round(v * 10) / 10}`).join("、");
+  return { burned: burn, detail };
+}
+const FUEL_SUPPLY_HINT =
+  "補給方式：等太陽能充電＋廢棄物分解產甲烷、在燃料面板精煉原料（水冰／原油／廢棄物）、去附近小行星探險採集原料，或呼叫 SOS／基地物資艙補給。";
+function requireFuel(s: State, units: number, purpose: string): { burned: number; detail: string } {
+  const r = burnFuel(s, units);
+  if (!r) {
+    throw new Error(
+      `燃料不足：${purpose}需要 ${units} 單位${engineOf(s.engineId).name}燃料（${engineOf(s.engineId).fuelLabel}），目前可用約 ${Math.floor(fuelAvailable(s))} 單位。${FUEL_SUPPLY_HINT}`,
+    );
+  }
+  return r;
+}
+/** Add a supply bundle of fuel compatible with an engine (rescue/base/
+ *  launch): `units` of burnable fuel in that engine's own kinds. */
+function addFuelBundle(s: State, units: number, engineId = s.engineId): string {
+  const rec: Record<string, number> = {};
+  switch (engineId) {
+    case "chem": rec.methane = units * 0.6; rec.kerosene = units * 0.4; rec.lox = units * 0.6; break;
+    case "sail": rec.power = units * 0.4; break;
+    case "ion": rec.xenon = units; rec.power = units * 0.2; break;
+    case "nuclear": rec.hydrogen = units; rec.power = units * 0.15; break;
+    case "fusion": rec.he3 = units * 0.02; rec.power = units * 0.3; break;
+    case "antimatter": rec.antimatter = units * 0.01; rec.power = units * 0.4; break;
+    case "warp": rec.exotic = units * 0.01; rec.power = units * 0.5; break;
+    default: rec.methane = units; rec.lox = units * 0.6;
+  }
+  return applyKindRecord(s, rec);
+}
+/** Solar strength by distance from the Sun (1 at Earth, inverse square). */
+function solarFactor(s: State): number {
+  const au = (149_600_000 + Math.max(0, currentDistFromEarthKm(s))) / 149_600_000;
+  return clamp(1 / (au * au), 0.02, 1.15);
+}
+function solarPowerPerDay(s: State): number {
+  const panels = Math.max(0, s.fuelSystem?.solarPanels ?? 0);
+  return panels * 6 * solarFactor(s) * (s.tech.includes("solarArray") ? 1.8 : 1);
+}
+function wastePerDay(s: State): number {
+  const n = s.crew.filter((c) => c.alive !== false).length;
+  return n * 0.55 + 0.8 + (s.tech.includes("greenhouse") ? 0.4 : 0);
+}
+function cruisePerDay(s: State): number {
+  return (engineOf(s.engineId).cruisePerDay ?? 0.6) * (heroPresent(s, "ironman") ? 0.7 : 1);
+}
+const TYPICAL_LANDING_FUEL = 18;
+function fuelInfo(s: State) {
+  const available = fuelAvailable(s);
+  const cruise = cruisePerDay(s);
+  return {
+    availableUnits: available,
+    cruisePerDay: Math.round(cruise * 100) / 100,
+    cruiseDays: cruise > 0 ? Math.floor(available / cruise) : 9999,
+    explorationTrips: Math.floor(available / TYPICAL_LANDING_FUEL),
+    typicalLandingFuel: TYPICAL_LANDING_FUEL,
+    solarPowerPerDay: Math.round(solarPowerPerDay(s) * 10) / 10,
+    solarFactor: Math.round(solarFactor(s) * 100) / 100,
+    wastePerDay: Math.round(wastePerDay(s) * 10) / 10,
+    powerCap: powerCap(s),
+    lowFuel: available < 60,
+    criticalFuel: available < 25,
+  };
+}
+/** Refining output/time for a recipe at the ship's current tech level. */
+function refineQuote(s: State, recipeId: string, batches: number) {
+  const recipe = REFINE_RECIPES.find((r) => r.id === recipeId);
+  if (!recipe) return null;
+  const refinery = s.tech.includes("fuelRefinery");
+  const outputs: Record<string, number> = {};
+  for (const [k, v] of Object.entries(recipe.outputs)) {
+    let per = v;
+    if (recipe.id === "wasteToMethane" && k === "methane" && s.tech.includes("recycler")) per = 5;
+    outputs[k] = Math.round(per * batches * (refinery ? 1.4 : 1) * 10) / 10;
+  }
+  const inputs: Record<string, number> = {};
+  for (const [k, v] of Object.entries(recipe.inputs)) inputs[k] = v * batches;
+  return {
+    recipe, inputs, outputs,
+    hours: (recipe.hours * batches) / (refinery ? 2 : 1),
+  };
+}
+/** Feedstock an explored body yields, by its (revealed) style. */
+function feedstockReward(styleId: string, size: number, timely: boolean): Record<string, number> {
+  const base: Record<string, Record<string, number>> = {
+    ocean: { ice: 2, crude: 6 },
+    ice: { ice: 3 },
+    desert: { crude: 12 },
+    rainbow: { xenon: 6, rareMetal: 1 },
+    lava: { crude: 8, rareMetal: 1 },
+    forest: { waste: 25, crude: 6 },
+    gas: { methane: 20, hydrogen: 3 },
+    crystal: { exotic: 1, xenon: 8 },
+    toxic: { antimatter: 1, crude: 6 },
+    rocky: { crude: 10, iron: 1 },
+  };
+  const scale = (size === 5 ? 0.7 : size === 10 ? 1.5 : 1) * (timely ? 1 : 0.5);
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(base[styleId] ?? base.rocky!)) {
+    out[k] = Math.max(k === "ice" || k === "exotic" || k === "antimatter" || k === "rareMetal" || k === "iron" ? 1 : 2, Math.round(v * scale));
+  }
+  return out;
 }
 
 /** Roll a random planet style (never blackhole for a planet body). */
@@ -647,7 +955,7 @@ function exploredFromTask(task: ExplorationTask, source: string, now: number | n
  *  default, the Moon and any destination already departed/arrived at,
  *  scanned planets, landed exploration bodies, and bases. The mission
  *  record (commits) part runs once in tick(). Never invents a visit. */
-function ensureExplored(s: State, now: number): void {
+function ensureExplored(s: State, _now: number): void {
   if (!Array.isArray(s.exploredBodies)) s.exploredBodies = [];
   upsertExplored(s, exploredFromDestination("earth", "任務起點（預設）", s.launchedAt, "台北發射場，任務的家。"));
   if (s.phase === "arrived" && s.currentId !== "earth") {
@@ -745,7 +1053,8 @@ function treasureReward(s: State, treasure: TreasurePoint): string {
       s.resources.food = res(s, "food") + food;
       s.resources.water = res(s, "water") + water;
       s.resources.parts = res(s, "parts") + parts;
-      return `食物 +${food}、飲用水 +${water}、零件 +${parts}`;
+      addKind(s, "methane", 15); addKind(s, "lox", 10); addKind(s, "xenon", 8);
+      return `食物 +${food}、飲用水 +${water}、零件 +${parts}、甲烷 +15、液氧 +10、氙推進劑 +8`;
     }
     case "rare": {
       const amt = 2 + Math.floor(rng(s) * 3);
@@ -844,39 +1153,118 @@ function ensureFlightPath(s: State): void {
   }
 }
 
-/** Encounter: a nearby asteroid / small planet becomes an exploration task
- *  with a 1-hour landing window. Distinct from hazard events — travel never
- *  waits for it, and missing the window only queues it at half reward. */
-function spawnExploration(s: State, now: number): string {
+/** AI nearby scan: generate candidate asteroids / small planets near the
+ *  current position and heading. This is the same encounter system as
+ *  before — candidates simply make the choice explicit (distance, bearing,
+ *  estimated resource, difficulty, landing fuel) before committing to a
+ *  deviation. Choosing one creates the usual exploration task. */
+const STYLE_HINTS: Record<string, { hint: string; est: string }> = {
+  ocean: { hint: "疑似海洋小行星", est: "水冰、碳氫原料" },
+  ice: { hint: "疑似冰質天體", est: "水冰（可電解氫氧）" },
+  desert: { hint: "疑似乾燥碳質天體", est: "原油類原料" },
+  rainbow: { hint: "疑似金屬礦脈天體", est: "氙推進劑、稀有金屬" },
+  lava: { hint: "疑似火山天體", est: "原油類原料、稀有金屬" },
+  forest: { hint: "疑似有機質豐富天體", est: "有機廢棄物、碳氫原料" },
+  gas: { hint: "疑似氣態小天體", est: "甲烷瓦斯、液氫" },
+  crystal: { hint: "疑似晶體天體", est: "奇異物質、氙推進劑" },
+  toxic: { hint: "疑似毒霧天體", est: "反物質微粒、碳氫原料" },
+  rocky: { hint: "疑似岩石碳質天體", est: "原油類原料、鐵礦" },
+};
+function makeNearbyCandidate(s: State, now: number, aiName?: string, aiHint?: string): NearbyCandidate {
   const isPlanet = rng(s) < 0.45;
+  // Never re-offer an already-explored/discovered body as an unknown
+  // silhouette: candidate names are always fresh bodies.
+  const takenNames = new Set([
+    ...s.exploredBodies.map((b) => b.name),
+    ...s.discovered.map((d) => d.name),
+    ...s.explorationTasks.map((x) => x.sourceName),
+    ...s.nearbyCandidates.map((x) => x.sourceName),
+  ]);
   let sourceName: string;
   if (isPlanet) {
-    const known = s.discovered.length > 0 && rng(s) < 0.5 ? s.discovered[0] : undefined;
-    sourceName = known
-      ? `小星球「${known.name}」`
-      : `小星球「${SMALL_PLANET_NAMES[Math.floor(rng(s) * SMALL_PLANET_NAMES.length)] ?? "玉兔"}星」`;
+    let base = aiName ?? `${SMALL_PLANET_NAMES[Math.floor(rng(s) * SMALL_PLANET_NAMES.length)] ?? "玉兔"}星`;
+    if (takenNames.has(base) || takenNames.has(`小星球「${base}」`)) base = `${base}-${2 + Math.floor(rng(s) * 8)}`;
+    sourceName = `小星球「${base}」`;
   } else {
     const code = ASTEROID_CODES[Math.floor(rng(s) * ASTEROID_CODES.length)] ?? "XK";
-    sourceName = `小行星 2026-${code}${1 + Math.floor(rng(s) * 89)}`;
+    sourceName = aiName && !takenNames.has(aiName)
+      ? `小行星「${aiName}」`
+      : `小行星 2026-${code}${1 + Math.floor(rng(s) * 89)}`;
   }
-  const knownPlanet = isPlanet ? s.discovered.find((d) => sourceName.includes(d.name)) : undefined;
-  const bodyStyle = knownPlanet
-    ? styleOf(knownPlanet.style ?? (styleFromText(knownPlanet.type) !== "rocky" ? styleFromText(knownPlanet.type) : styleFromText(knownPlanet.desc)))
-    : isPlanet
-      ? randomStyle(s)
-      : randomStyle(s, ["rocky", "ice", "crystal", "rainbow", "lava", "desert"]);
-  const task: ExplorationTask = {
-    id: `exp-${now}-${Math.floor(rng(s) * 1e9)}`,
+  const bodyStyle = isPlanet
+    ? randomStyle(s)
+    : randomStyle(s, ["rocky", "ice", "crystal", "rainbow", "lava", "desert", "forest", "gas"]);
+  const distanceKm = isPlanet
+    ? Math.round(120_000 + rng(s) * 1_800_000)
+    : Math.round(8_000 + rng(s) * 420_000);
+  const bearing = ["左前方", "右前方", "航線左側", "航線右側", "正前方偏左", "正前方偏右"][Math.floor(rng(s) * 6)] ?? "航線旁";
+  const difficultyScore = distanceKm / (isPlanet ? 900_000 : 220_000) + rng(s) * 0.7;
+  const difficulty = difficultyScore < 0.8 ? "簡單" : difficultyScore < 1.6 ? "普通" : "困難";
+  const fuelCost = Math.max(6, Math.min(34, Math.round(
+    6 + Math.log10(1 + distanceKm / 10_000) * 9 + (difficulty === "困難" ? 6 : difficulty === "普通" ? 3 : 0),
+  )));
+  const hint = STYLE_HINTS[bodyStyle.id] ?? STYLE_HINTS.rocky!;
+  return {
+    id: `near-${now}-${Math.floor(rng(s) * 1e9)}`,
     sourceKind: isPlanet ? "planet" : "asteroid",
     sourceName,
+    distanceKm,
+    bearing,
+    typeHint: aiHint ?? hint.hint,
+    estResource: hint.est,
+    difficulty,
+    fuelCost,
+    detectedAt: now,
+    expiresAt: now + 6 * 3600_000,
     bodyStyle: bodyStyle.id,
-    bodyColor: knownPlanet?.color ?? bodyStyle.color,
-    bodyAccent: knownPlanet?.accent ?? bodyStyle.accent,
-    bodyDiameterKm: knownPlanet?.diameterKm ?? (isPlanet ? 3500 + Math.round(rng(s) * 42000) : 2 + Math.round(rng(s) * 60)),
-    bodyResource: knownPlanet?.resource ?? bodyStyle.resource,
-    bodyDesc: knownPlanet?.desc ?? bodyStyle.desc,
-    createdAt: now,
-    deadlineAt: now + EXPLORATION_WINDOW_MS,
+    bodyColor: bodyStyle.color,
+    bodyAccent: bodyStyle.accent,
+    bodyDiameterKm: isPlanet ? 3500 + Math.round(rng(s) * 42000) : 2 + Math.round(rng(s) * 60),
+    bodyResource: bodyStyle.resource,
+    bodyDesc: bodyStyle.desc,
+    heroOffer: null,
+  };
+}
+/** Run a nearby scan: replace unchosen candidates with a fresh batch of 3
+ *  (one may carry a hero). Returns a summary for the mission log. */
+function runNearbyScan(s: State, now: number, aiNames?: { name: string; hint: string }[]): string {
+  const candidates = [0, 1, 2].map((i) =>
+    makeNearbyCandidate(s, now, aiNames?.[i]?.name, aiNames?.[i]?.hint));
+  // Hero encounter rides on one candidate (first scan after heroes shipped
+  // guarantees one; later scans usually do while a berth is free).
+  if (s.heroOfferCount === 0 || rng(s) < 0.65) {
+    const target = candidates[Math.floor(rng(s) * candidates.length)];
+    if (target) target.heroOffer = makeHeroOffer(s);
+  }
+  s.nearbyCandidates = candidates;
+  s.fuelSystem.lastNearbyScanAt = now;
+  s.nextExplorationAt = now + Math.round((3 + rng(s) * 3) * 3600_000);
+  const where = s.leg
+    ? `${destOf(s.leg.fromId).name} → ${destOf(s.leg.toId).name} 航線上`
+    : `${destOf(s.currentId).name}附近`;
+  const list = candidates
+    .map((c) => `${c.sourceName}（${c.bearing}約 ${c.distanceKm.toLocaleString()} km、${c.typeHint}、預估${c.estResource}、難度${c.difficulty}、降落耗燃料 ${c.fuelCost}）`)
+    .join("；");
+  const heroCand = candidates.find((c) => c.heroOffer);
+  const hero = heroCand?.heroOffer ? heroOf(heroCand.heroOffer.heroId) : undefined;
+  return `🔭 AI 附近探測（${where}）：掃到 ${candidates.length} 個可探險天體 — ${list}。在探險面板選一個偏航前往，1 小時內降落得完整物資，逾時任務存入待處理、物資減半；候選 6 小時後飛離探測範圍。航行不會因此停下。` +
+    (hero && heroCand ? `另外，${hero.name}的訊號在${heroCand.sourceName}，選它探險可邀請上船。` : "");
+}
+/** Choosing a candidate creates the exploration task (same 1-hour timely
+ *  window from detection, same hero offer, same Slitherlink landing). */
+function taskFromCandidate(s: State, c: NearbyCandidate): ExplorationTask {
+  return {
+    id: `exp-${Date.now()}-${Math.floor(rng(s) * 1e9)}`,
+    sourceKind: c.sourceKind,
+    sourceName: c.sourceName,
+    bodyStyle: c.bodyStyle,
+    bodyColor: c.bodyColor,
+    bodyAccent: c.bodyAccent,
+    bodyDiameterKm: c.bodyDiameterKm,
+    bodyResource: c.bodyResource,
+    bodyDesc: c.bodyDesc,
+    createdAt: c.detectedAt,
+    deadlineAt: c.detectedAt + EXPLORATION_WINDOW_MS,
     status: "offered",
     queuedNotified: false,
     size: null,
@@ -887,15 +1275,13 @@ function spawnExploration(s: State, now: number): string {
     hintsUsed: 0,
     answerRevealed: false,
     answerCostPaid: null,
-    // First encounter after this update always brings a hero; later ones
-    // usually do (65%) while a berth is free.
-    heroOffer: s.heroOfferCount === 0 || rng(s) < 0.65 ? makeHeroOffer(s) : null,
+    heroOffer: c.heroOffer,
+    distanceKm: c.distanceKm,
+    bearing: c.bearing,
+    difficulty: c.difficulty,
+    estResource: c.estResource,
+    fuelCost: c.fuelCost,
   };
-  s.explorationTasks = [...s.explorationTasks, task].slice(-12);
-  s.nextExplorationAt = now + Math.round((3 + rng(s) * 3) * 3600_000);
-  const hero = task.heroOffer ? heroOf(task.heroOffer.heroId) : undefined;
-  return `偵測到${sourceName}（尚未探險，地圖上只看得到剪影，降落後才揭曉風格與地表）！1 小時內降落探險（數迴解謎）可得完整物資，逾時會自動存入待處理探險任務、物資減半。航行不會因此停下。` +
-    (hero ? `另外，${hero.name}也在那裡，可以邀請他／她上船幫忙（邀請機會會隨任務暫存，不會因逾時消失）。` : "");
 }
 
 
@@ -981,7 +1367,7 @@ function deliverSupply(s: State, m: SupplyMission, now: number, commits: string[
   m.status = "arrived";
   const isFirst = !m.extra;
   if (m.source === "earth" && isFirst) {
-    const add = { food: 180, water: 250, oxygen: 120, fuel: 200, parts: 30, medicine: 10, seeds: 2 };
+    const add = { food: 180, water: 250, oxygen: 120, parts: 30, medicine: 10, seeds: 2 };
     for (const [k, v] of Object.entries(add)) s.resources[k] = res(s, k) + v;
     s.shipGeneration += 1;
     const oldShip = s.shipName;
@@ -998,8 +1384,13 @@ function deliverSupply(s: State, m: SupplyMission, now: number, commits: string[
       const techFor: Record<string, string> = { fusion: "fusionEngine", antimatter: "antimatterEngine", warp: "warpEngine" };
       const t = techFor[nextEngine];
       if (t && !s.tech.includes(t)) s.tech.push(t);
-      upgradeText = `地球最新發明的${engineOf(nextEngine).name}也裝上了，新船更快！`;
+      upgradeText = `地球最新發明的${engineOf(nextEngine).name}也裝上了，新船更快！燃料需求跟著換成${engineOf(nextEngine).fuelLabel}。`;
     }
+    // Fuel arrives in kinds the (possibly new) engine can burn; old stock
+    // of other kinds stays aboard for refining / future engines.
+    const fuelText = addFuelBundle(s, 200);
+    addKind(s, "methane", 40); addKind(s, "lox", 30);
+    s.fuelSystem.solarPanels = Math.max(s.fuelSystem.solarPanels, 3);
     // New crew member or a pet joins (pet when the roster is full).
     let joinText = "";
     const wantPet = aliveCrew(s).length >= 8 || rng(s) < 0.4;
@@ -1016,19 +1407,21 @@ function deliverSupply(s: State, m: SupplyMission, now: number, commits: string[
       joinText = `新船員${cand.name}（${cand.role}）加入任務。`;
     }
     s.waitingForRescue = false;
-    const msg = `🚀 地球救援船抵達！全員換上新飛船「${s.shipName}」（第 ${s.shipGeneration} 代，取代${oldShip}），船體全新、物資補給：食物 +180、水 +250、氧氣 +120、燃料 +200、零件 +30。${upgradeText}${joinText}`;
+    const msg = `🚀 地球救援船抵達！全員換上新飛船「${s.shipName}」（第 ${s.shipGeneration} 代，取代${oldShip}），船體全新、物資補給：食物 +180、水 +250、氧氣 +120、零件 +30，燃料依${engineOf(s.engineId).name}配給（${fuelText}，另甲烷 +40、液氧 +30 備用）。舊燃料存量保留，可精煉轉換。${upgradeText}${joinText}`;
     s.lastSummary = msg;
     commits.push(`救援抵達：換乘新飛船${s.shipName}（第 ${s.shipGeneration} 代）${upgradeText ? `，換裝${engineOf(s.engineId).name}` : ""}`);
   } else if (m.source === "base" && isFirst) {
-    const add = { food: 90, water: 120, oxygen: 60, fuel: 80, parts: 15, medicine: 5, seeds: 1 };
+    const add = { food: 90, water: 120, oxygen: 60, parts: 15, medicine: 5, seeds: 1 };
     for (const [k, v] of Object.entries(add)) s.resources[k] = res(s, k) + v;
+    const fuelText = addFuelBundle(s, 80);
     s.waitingForRescue = false;
-    s.lastSummary = `📦 基地物資艙抵達（${m.sourceName}）：食物 +90、水 +120、氧氣 +60、燃料 +80、零件 +15。先撐過去了！`;
+    s.lastSummary = `📦 基地物資艙抵達（${m.sourceName}）：食物 +90、水 +120、氧氣 +60、零件 +15，燃料依${engineOf(s.engineId).name}配給（${fuelText}）。先撐過去了！`;
     commits.push(`基地物資艙抵達：${m.sourceName}`);
   } else {
-    const add = { food: 60, water: 80, oxygen: 40, fuel: 60, parts: 10 };
+    const add = { food: 60, water: 80, oxygen: 40, parts: 10 };
     for (const [k, v] of Object.entries(add)) s.resources[k] = res(s, k) + v;
-    s.lastSummary = `📦 額外補給抵達（${m.sourceName}）：食物 +60、水 +80、氧氣 +40、燃料 +60、零件 +10。`;
+    const fuelText = addFuelBundle(s, 60);
+    s.lastSummary = `📦 額外補給抵達（${m.sourceName}）：食物 +60、水 +80、氧氣 +40、零件 +10，燃料依${engineOf(s.engineId).name}配給（${fuelText}）。`;
     commits.push(`額外補給抵達：${m.sourceName}`);
   }
   // Race settled: anything still enroute becomes extra supply.
@@ -1124,18 +1517,19 @@ function advance(s: State, now: number): string[] {
   // ship that arrives in time can still save a starving crew.
   if (supplyDue) processSupplyArrivals(s, now, commits);
 
-  // Exploration encounters: spawn when due (including the first tick after
-  // launch/update), and auto-queue offered tasks whose 1-hour landing
-  // window passed — including while the player was offline. Queued tasks
-  // stay playable at half reward; they never block travel.
+  // AI nearby scan: when due (including the first tick after launch /
+  // update), scan the neighbourhood and list candidate asteroids / small
+  // planets to choose from. Unchosen candidates expire after 6 hours;
+  // chosen ones become exploration tasks whose 1-hour landing window
+  // auto-queues at half reward — travel never waits for any of this.
+  const exploredCandidateNames = s.exploredBodies.map((b) => b.name);
+  s.nearbyCandidates = (s.nearbyCandidates ?? []).filter(
+    (c) => now <= c.expiresAt && !exploredCandidateNames.some((n) => c.sourceName.includes(n)),
+  );
   if (explorationDue) {
-    if (s.explorationTasks.length < 12) {
-      const msg = spawnExploration(s, now);
-      commits.push(`探險機會：${s.explorationTasks[s.explorationTasks.length - 1]?.sourceName ?? "未知天體"}（1 小時內降落物資完整）`);
-      if (realElapsed <= 600) s.lastSummary = msg;
-    } else {
-      s.nextExplorationAt = now + 3600_000;
-    }
+    const msg = runNearbyScan(s, now);
+    commits.push(`AI 附近探測：掃到 ${s.nearbyCandidates.map((c) => c.sourceName).join("、")}（在探險面板選一個偏航探險，1 小時內降落物資完整）`);
+    if (realElapsed <= 600) s.lastSummary = msg;
   }
   if (heroBackfillDue) {
     const target = s.explorationTasks.find((t) => t.status === "active") ?? s.explorationTasks[0];
@@ -1169,8 +1563,8 @@ function advance(s: State, now: number): string[] {
   const eventDeadline = s.pendingEvent?.deadlineAt;
   if (s.pendingEvent && eventDeadline && now >= eventDeadline) {
     const ev = s.pendingEvent;
-    const fuelCost = Math.min(30, Math.max(0, res(s, "fuel")));
-    s.resources.fuel = res(s, "fuel") - fuelCost;
+    const burn = burnFuel(s, 30, true);
+    const fuelCost = burn ? Math.round(burn.burned) : 0;
     if (s.leg) s.leg.traveledKm = Math.max(0, s.leg.traveledKm - s.leg.distanceKm * 0.03);
     if (ev.kind === "blackhole") {
       upsertExplored(s, {
@@ -1187,7 +1581,7 @@ function advance(s: State, now: number): string[] {
     }
     s.pendingEvent = null;
     travelGameSec = s.waitingForRescue ? 0 : Math.min(gameSec, ((now - eventDeadline) / 1000) * s.speed);
-    const msg = `逾時未回應，自動繞過「${ev.title}」${fuelCost > 0 ? `，消耗 ${fuelCost} 燃料` : "（燃料不足，靠慣性滑行繞過）"}，航行繼續。`;
+    const msg = `逾時未回應，自動繞過「${ev.title}」${fuelCost > 0 ? `，消耗 ${fuelCost} 單位引擎燃料（${burn?.detail ?? ""}）` : "（燃料不足，靠慣性滑行繞過）"}，航行繼續。`;
     s.lastSummary = msg;
     commits.push(`事件自動繞過：${ev.title}`);
   }
@@ -1242,11 +1636,54 @@ function advance(s: State, now: number): string[] {
   s.resources.food = Math.max(0, res(s, "food") - foodRate * n * crewDays);
   s.resources.water = Math.max(0, res(s, "water") - 2.2 * recycle * n * crewDays);
   s.resources.oxygen = Math.max(0, res(s, "oxygen") - 0.84 * recycle * n * crewDays);
+  // v10 fuel economy, all in crew game-days (offline included):
+  //  - cruise burn: the current engine eats its compatible kinds;
+  //  - waste: crew + ship produce organic waste every day;
+  //  - solar: panels charge power, weaker farther from the Sun;
+  //  - refining jobs complete when their crew-time is up.
+  // Running dry never strands the ship: it coasts on inertia (slower,
+  // see travel below) while solar/waste/refining rebuild a reserve.
   if (s.phase === "traveling" && travelGameSec > 0) {
-    s.resources.fuel = Math.max(0, res(s, "fuel") - 0.6 * fx.fuelFactor * (travelGameSec / 86400));
+    burnFuel(s, cruisePerDay(s) * (travelGameSec / 86400), true);
   }
-  if (fx.thor > 0) {
-    s.resources.power = Math.min(999, res(s, "power") + 2 * fx.thor * crewDays);
+  addKind(s, "waste", wastePerDay(s) * crewDays);
+  addKind(s, "power", solarPowerPerDay(s) * crewDays);
+  if (fx.thor > 0) addKind(s, "power", 2 * fx.thor * crewDays);
+  const refining = s.fuelSystem.refining;
+  if (refining && s.crewGameSec >= refining.readyAtCrewSec) {
+    const gained = applyKindRecord(s, refining.outputs);
+    const recipe = REFINE_RECIPES.find((r) => r.id === refining.recipeId);
+    s.fuelSystem.totalRefined += 1;
+    s.fuelSystem.refining = null;
+    const msg = `🧪 精煉完成：${recipe?.name ?? "燃料精煉"}（${refining.batches} 批）產出 ${gained}，已入庫。`;
+    commits.push(msg);
+    if (realElapsed <= 3600) s.lastSummary = msg;
+    const engineer = aliveCrew(s).find((c) => c.role === "工程師") ?? aliveCrew(s)[0];
+    if (engineer) {
+      s.crewOs = [...s.crewOs, {
+        id: `refine-${now}`, batchId: "ship-record", crewName: engineer.name,
+        role: engineer.role, model: "船上紀錄",
+        text: `精煉好了，${gained}。${engine.name}吃${engine.fuelLabel}，庫存還能用約 ${Math.floor(fuelAvailable(s))} 單位，夠再探險 ${Math.floor(fuelAvailable(s) / TYPICAL_LANDING_FUEL)} 次左右。`,
+        tag: "normal" as const, createdAt: now,
+      }].slice(-CREW_OS_MAX_ENTRIES);
+    }
+  }
+  // Low-fuel warning once per dip (crew OS + mission log), reset on refill.
+  const availNow = fuelAvailable(s);
+  if (availNow < 60 && !s.fuelSystem.lowFuelWarned) {
+    s.fuelSystem.lowFuelWarned = true;
+    commits.push(`⚠ 低燃料警告：${engine.name}可用燃料剩約 ${Math.floor(availNow)} 單位（約可探險 ${Math.floor(availNow / TYPICAL_LANDING_FUEL)} 次）。${FUEL_SUPPLY_HINT}`);
+    const engineer = aliveCrew(s).find((c) => c.role === "工程師") ?? aliveCrew(s)[0];
+    if (engineer) {
+      s.crewOs = [...s.crewOs, {
+        id: `lowfuel-${now}`, batchId: "ship-record", crewName: engineer.name,
+        role: engineer.role, model: "船上紀錄",
+        text: `燃料警戒！${engine.name}吃${engine.fuelLabel}，可用只剩約 ${Math.floor(availNow)} 單位。先把廢棄物分解產甲烷、等太陽能充電，或去附近小行星採原料精煉，別等到歸零靠慣性滑行。`,
+        tag: "important" as const, createdAt: now,
+      }].slice(-CREW_OS_MAX_ENTRIES);
+    }
+  } else if (availNow >= 90) {
+    s.fuelSystem.lowFuelWarned = false;
   }
 
   // Greenhouse growth: crew game-time (offline included, capped with the
@@ -1286,7 +1723,10 @@ function advance(s: State, now: number): string[] {
 
   if (s.phase === "traveling" && s.leg && !s.pendingEvent && travelGameSec > 0) {
     const prevFrac = legFrac(s);
-    s.leg.traveledKm += engine.speedKmS * fx.speedFactor * travelGameSec;
+    // Empty tanks: coast on inertia at quarter speed while solar / waste
+    // recycling / refining rebuild fuel — slower, never fully stuck.
+    const coastFactor = fuelAvailable(s) > 0.5 ? 1 : 0.25;
+    s.leg.traveledKm += engine.speedKmS * fx.speedFactor * coastFactor * travelGameSec;
     const nowFrac = legFrac(s);
     // Joystick deviation auto-corrects back toward the planned route as
     // the ship flies on, forming a visible deviation segment on the path.
@@ -1504,6 +1944,56 @@ async function loadState(ctx: Ctx): Promise<State> {
     merged.pendingEvent.bodyResource = st.resource;
     merged.pendingEvent.bodyDesc = st.desc;
   }
+  // v10: nearby candidates + engine-specific fuel. Legacy generic fuel
+  // converts 1:1 into the current engine's primary kind (ion -> xenon,
+  // chem -> methane/kerosene + liquid oxygen, fusion -> helium-3 at its
+  // burn ratio…), plus a buffer of methane/liquid oxygen/waste so the
+  // current leg never stalls on the update. Nothing else resets.
+  merged.nearbyCandidates = Array.isArray(parsed.nearbyCandidates) ? parsed.nearbyCandidates : [];
+  merged.explorationTasks = merged.explorationTasks.map((task) => ({
+    ...task,
+    fuelCost: task.fuelCost ?? 15,
+    difficulty: task.difficulty ?? "普通",
+    estResource: task.estResource ?? "燃料原料",
+    bearing: task.bearing ?? "航線旁",
+  }));
+  const storedFuel = (parsed as Record<string, unknown>).fuelSystem as Partial<FuelSystem> | undefined;
+  merged.fuelSystem = {
+    migrated: storedFuel?.migrated ?? false,
+    justMigrated: storedFuel?.justMigrated ?? false,
+    solarPanels: storedFuel?.solarPanels ?? 0,
+    refining: storedFuel?.refining ?? null,
+    lastNearbyScanAt: storedFuel?.lastNearbyScanAt ?? 0,
+    lowFuelWarned: storedFuel?.lowFuelWarned ?? false,
+    totalBurned: storedFuel?.totalBurned ?? 0,
+    totalRefined: storedFuel?.totalRefined ?? 0,
+  };
+  if (!merged.fuelSystem.migrated) {
+    merged.fuelSystem.migrated = true;
+    if (merged.phase !== "prelaunch") {
+      const legacyFuel = Math.max(0, merged.resources.fuel ?? 0);
+      delete merged.resources.fuel;
+      merged.fuelSystem.solarPanels = Math.max(1, Math.min(10, Math.round((merged.resources.power ?? 60) / 60) || 1));
+      // Primary kind only (no secondary bonus): legacy units become
+      // burnable units 1:1, e.g. ion xenon = legacy fuel.
+      const primary: Record<string, Record<string, number>> = {
+        chem: { methane: legacyFuel * 0.6, kerosene: legacyFuel * 0.4, lox: legacyFuel * 0.6 },
+        sail: { power: legacyFuel * 0.4 },
+        ion: { xenon: legacyFuel },
+        nuclear: { hydrogen: legacyFuel },
+        fusion: { he3: legacyFuel * 0.02 },
+        antimatter: { antimatter: legacyFuel * 0.01 },
+        warp: { exotic: legacyFuel * 0.01 },
+      };
+      applyKindRecord(merged, primary[merged.engineId] ?? primary.chem!);
+      addKind(merged, "methane", 60);
+      addKind(merged, "lox", 60);
+      addKind(merged, "waste", 40);
+      merged.fuelSystem.justMigrated = true;
+      // First nearby scan is due immediately so the candidate list shows.
+      if (merged.nearbyCandidates.length === 0) merged.nextExplorationAt = Math.min(merged.nextExplorationAt || Date.now(), Date.now());
+    }
+  }
   merged.flightPath = Array.isArray(parsed.flightPath) ? parsed.flightPath : [];
   merged.treasures = Array.isArray(parsed.treasures) ? parsed.treasures : [];
   merged.shipLateral = typeof parsed.shipLateral === "number" ? clamp(parsed.shipLateral, -1, 1) : 0;
@@ -1605,7 +2095,24 @@ async function backfillExploredFromRecord(ctx: Ctx, s: State): Promise<void> {
 async function tick(ctx: Ctx): Promise<State> {
   const s = await loadState(ctx);
   await backfillExploredFromRecord(ctx, s);
-  const messages = advance(s, Date.now());
+  const migrationMessages: string[] = [];
+  if (s.fuelSystem.justMigrated) {
+    s.fuelSystem.justMigrated = false;
+    const engine = engineOf(s.engineId);
+    const msg = `⛽ 燃料系統上線：舊推進燃料已換算為${engine.name}相容燃料（吃${engine.fuelLabel}），另備甲烷 +60、液氧 +60、有機廢棄物 +40 緩衝，太陽能板 ${s.fuelSystem.solarPanels} 組開始每天充電。可用燃料約 ${Math.floor(fuelAvailable(s))} 單位（約可探險 ${Math.floor(fuelAvailable(s) / TYPICAL_LANDING_FUEL)} 次），任務不重置、航行不中斷。AI 附近探測會列出附近小行星清單供選擇偏航探險。`;
+    migrationMessages.push(msg);
+    s.lastSummary = msg;
+    const engineer = aliveCrew(s).find((c) => c.role === "工程師") ?? aliveCrew(s)[0];
+    if (engineer) {
+      s.crewOs = [...s.crewOs, {
+        id: `fuel-migration-${Date.now()}`, batchId: "ship-record",
+        crewName: engineer.name, role: engineer.role, model: "船上紀錄",
+        text: `燃料分種類了！我們現在是${engine.name}，吃${engine.fuelLabel}。舊燃料全換算過來，還多了甲烷和液氧緩衝。船員廢棄物能產甲烷、太陽能能充電、探險原料能精煉，以後探險前先看還剩幾次燃料。`,
+        tag: "important" as const, createdAt: Date.now(),
+      }].slice(-CREW_OS_MAX_ENTRIES);
+    }
+  }
+  const messages = [...migrationMessages, ...advance(s, Date.now())];
   await saveState(ctx, s);
   for (const m of messages) await addCommit(ctx, m);
   return s;
@@ -1727,6 +2234,9 @@ const stateSchema = z.object({
       bodyStyle: z.string().optional(), bodyColor: z.string().optional(),
       bodyAccent: z.string().optional(), bodyDiameterKm: z.number().optional(),
       bodyResource: z.string().optional(), bodyDesc: z.string().optional(),
+      distanceKm: z.number().optional(), bearing: z.string().optional(),
+      difficulty: z.string().optional(), estResource: z.string().optional(),
+      fuelCost: z.number().optional(),
       heroOffer: z
         .object({
           heroId: z.string(),
@@ -1774,10 +2284,43 @@ const stateSchema = z.object({
     id: z.string(), date: z.string(), title: z.string(), summary: z.string(),
     source: z.string(), url: z.string(), receivedAt: z.number(),
   })),
+  nearbyCandidates: z.array(z.object({
+    id: z.string(),
+    sourceKind: z.enum(["asteroid", "planet"]),
+    sourceName: z.string(),
+    distanceKm: z.number(), bearing: z.string(), typeHint: z.string(),
+    estResource: z.string(), difficulty: z.string(), fuelCost: z.number(),
+    detectedAt: z.number(), expiresAt: z.number(),
+    bodyStyle: z.string().optional(), bodyColor: z.string().optional(),
+    bodyAccent: z.string().optional(), bodyDiameterKm: z.number().optional(),
+    bodyResource: z.string().optional(), bodyDesc: z.string().optional(),
+    heroOffer: z.object({
+      heroId: z.string(),
+      status: z.enum(["offered", "invited", "declined"]),
+      inviteCost: z.record(z.string(), z.number()),
+      stayDays: z.number(),
+    }).nullable(),
+  })),
+  fuelSystem: z.object({
+    migrated: z.boolean(), justMigrated: z.boolean(), solarPanels: z.number(),
+    refining: z.object({
+      recipeId: z.string(), batches: z.number(),
+      outputs: z.record(z.string(), z.number()),
+      startedAtCrewSec: z.number(), readyAtCrewSec: z.number(),
+    }).nullable(),
+    lastNearbyScanAt: z.number(), lowFuelWarned: z.boolean(),
+    totalBurned: z.number(), totalRefined: z.number(),
+  }),
 });
 
 const catalogSchema = z.object({
-  engines: z.array(z.object({ id: z.string(), name: z.string(), speedKmS: z.number(), initial: z.boolean(), desc: z.string() })),
+  engines: z.array(z.object({ id: z.string(), name: z.string(), speedKmS: z.number(), initial: z.boolean(), fuelLabel: z.string(), cruisePerDay: z.number(), desc: z.string() })),
+  fuelKinds: z.array(z.object({ id: z.string(), name: z.string(), icon: z.string(), store: z.string(), desc: z.string() })),
+  refineRecipes: z.array(z.object({
+    id: z.string(), name: z.string(), icon: z.string(), hours: z.number(),
+    inputs: z.record(z.string(), z.number()), outputs: z.record(z.string(), z.number()),
+    desc: z.string(),
+  })),
   items: z.array(
     z.object({
       id: z.string(), name: z.string(), unit: z.string(), weightKg: z.number(), maxQty: z.number(),
@@ -1837,6 +2380,11 @@ const catalogSchema = z.object({
 
 const catalog = {
   engines: ENGINES.map((e) => ({ ...e })),
+  fuelKinds: FUEL_KINDS.map((k) => ({ ...k })),
+  refineRecipes: REFINE_RECIPES.map((r) => ({
+    ...r, inputs: { ...r.inputs } as Record<string, number>,
+    outputs: { ...r.outputs } as Record<string, number>,
+  })),
   items: ITEMS.map((i) => ({ ...i })),
   destinations: DESTINATIONS.map((d) => ({ ...d })),
   techs: TECHS.map((t) => ({ id: t.id, name: t.name, desc: t.desc, cost: { ...t.cost } as Record<string, number> })),
@@ -1934,6 +2482,12 @@ export const Actions = {
       // Recent crew OS dialogue, newest first (full history stays server-side).
       crewOs: z.array(crewOsEntrySchema),
       serverNow: z.number(),
+      fuelInfo: z.object({
+        availableUnits: z.number(), cruisePerDay: z.number(), cruiseDays: z.number(),
+        explorationTrips: z.number(), typicalLandingFuel: z.number(),
+        solarPowerPerDay: z.number(), solarFactor: z.number(), wastePerDay: z.number(),
+        powerCap: z.number(), lowFuel: z.boolean(), criticalFuel: z.boolean(),
+      }),
     }),
     async handler(ctx) {
       const s = await tick(ctx);
@@ -1955,6 +2509,10 @@ export const Actions = {
             ? task
             : { ...task, bodyStyle: undefined, bodyColor: undefined, bodyAccent: undefined, bodyDiameterKm: undefined, bodyResource: undefined, bodyDesc: undefined },
         ),
+        nearbyCandidates: s.nearbyCandidates.map((c) => ({
+          ...c, bodyStyle: undefined, bodyColor: undefined, bodyAccent: undefined,
+          bodyDiameterKm: undefined, bodyResource: undefined, bodyDesc: undefined,
+        })),
         pendingEvent: s.pendingEvent && s.pendingEvent.kind === "planet"
           ? { ...s.pendingEvent, bodyStyle: undefined, bodyColor: undefined, bodyAccent: undefined, bodyDiameterKm: undefined, bodyResource: undefined, bodyDesc: undefined }
           : s.pendingEvent,
@@ -1965,6 +2523,7 @@ export const Actions = {
         commits: rows.map((r) => ({ hash: r.hash, message: r.message, createdAt: r.createdAt.getTime() })),
         crewOs,
         serverNow: Date.now(),
+        fuelInfo: fuelInfo(s),
       };
     },
   }),
@@ -2146,6 +2705,20 @@ export const Actions = {
       s.shipGeneration = 1;
       s.engineId = engine.id;
       s.resources = resources;
+      // v10: the generic fuel item becomes kinds this engine can burn,
+      // solar items become counted panels that charge every day.
+      const fuelUnits = resources.fuel ?? 0;
+      delete s.resources.fuel;
+      s.fuelSystem = {
+        migrated: true, justMigrated: false,
+        solarPanels: Math.max(1, Math.min(args.items.solar ?? 0, 10)),
+        refining: null, lastNearbyScanAt: 0, lowFuelWarned: false,
+        totalBurned: 0, totalRefined: 0,
+      };
+      s.nearbyCandidates = [];
+      const launchFuel = addFuelBundle(s, fuelUnits, engine.id);
+      addKind(s, "waste", 10);
+      addKind(s, "methane", 20); addKind(s, "lox", 15);
       s.exploredBodies = [exploredFromDestination("earth", "任務起點（預設）", now, "台北發射場，任務的家。")];
       s.flightPath = [];
       addPathPoint(s, {
@@ -2153,7 +2726,7 @@ export const Actions = {
         detail: "從地球・台北升空，飛行路徑從這裡開始記錄。",
         legFrom: "earth", legTo: "moon", frac: 0, lateral: 0, segment: "actual",
       });
-      s.lastSummary = `火箭已從台北升空，進入地球軌道。${args.crew.length} 名船員、${engine.name}、總重 ${weight} kg。下令航向月球吧！`;
+      s.lastSummary = `火箭已從台北升空，進入地球軌道。${args.crew.length} 名船員、${engine.name}（吃${engine.fuelLabel}）、總重 ${weight} kg。燃料配給：${launchFuel || "無"}；太陽能板 ${s.fuelSystem.solarPanels} 組每天充電，船員廢棄物也可分解產甲烷。下令航向月球吧！`;
       await saveState(ctx, s);
       await addCommit(ctx, `發射：台北升空，${args.crew.length} 名船員，${engine.name}，總重 ${weight} kg`);
       ctx.invalidateQueries();
@@ -2176,6 +2749,8 @@ export const Actions = {
       if (!dest || dest.id === s.currentId) throw new Error("請選擇目前位置以外的目的地。");
       const from = destOf(s.currentId);
       const distanceKm = Math.max(Math.abs(dest.distFromEarthKm - from.distFromEarthKm), 100_000);
+      const departFuel = Math.round(12 + 18 * Math.log10(1 + distanceKm / 1_000_000));
+      const burn = requireFuel(s, departFuel, `出發航向${dest.name}`);
       const travelGameSec = distanceKm / (engineOf(s.engineId).speedKmS * heroEffects(s).speedFactor);
       const fromId = s.currentId;
       s.leg = { fromId, toId: dest.id, distanceKm, traveledKm: 0, departedAt: Date.now() };
@@ -2189,7 +2764,7 @@ export const Actions = {
         detail: `原定航線 ${from.name} → ${dest.name}（虛線）；實際路徑（實線）與偏航段（橘色）會記錄在飛行路徑圖上。`,
         legFrom: fromId, legTo: dest.id, frac: 0, lateral: 0, segment: "actual",
       });
-      s.lastSummary = `已離開${from.name}，航向${dest.name}。距離約 ${Math.round(distanceKm).toLocaleString()} km，以${engineOf(s.engineId).name}${heroPresent(s, "ironman") ? "（鋼鐵人加速 +25%）" : ""}需約 ${(travelGameSec / 86400).toFixed(1)} 個遊戲日。`;
+      s.lastSummary = `已離開${from.name}，航向${dest.name}。距離約 ${Math.round(distanceKm).toLocaleString()} km，以${engineOf(s.engineId).name}${heroPresent(s, "ironman") ? "（鋼鐵人加速 +25%）" : ""}需約 ${(travelGameSec / 86400).toFixed(1)} 個遊戲日。出發加速耗燃料 ${departFuel} 單位（${burn.detail}），巡航每天再耗約 ${cruisePerDay(s).toFixed(1)} 單位；可用燃料剩約 ${Math.floor(fuelAvailable(s))} 單位。`;
       await saveState(ctx, s);
       await addCommit(ctx, `航向 ${dest.name}（${Math.round(distanceKm).toLocaleString()} km）`);
       ctx.invalidateQueries();
@@ -2229,38 +2804,35 @@ export const Actions = {
       if (args.choice === "approach") {
         if (ev.kind !== "blackhole") throw new Error("只有黑洞事件可以靠近觀測。");
         const fuelCost = 15;
-        if (res(s, "fuel") < fuelCost) throw new Error(`燃料不足，靠近黑洞觀測需要 ${fuelCost} 單位燃料。`);
-        s.resources.fuel = res(s, "fuel") - fuelCost;
+        const burn = requireFuel(s, fuelCost, "靠近黑洞觀測");
         if (rng(s) < 0.62) {
           const dmg = Math.round((3 + rng(s) * 5) * defense);
           s.hull = clamp(s.hull - dmg, 1, 100);
           if (s.leg) s.leg.traveledKm = Math.min(s.leg.distanceKm * 0.99, s.leg.traveledKm + s.leg.distanceKm * 0.04);
           s.elements.exotic = elem(s, "exotic") + 1;
-          message = `靠近${ev.bodyName ?? "黑洞"}觀測成功！借引力彈弓加速（航程 +4%）、採集奇異物質 +1，但潮汐力讓船體受損 ${dmg}%，消耗燃料 ${fuelCost}。吸積盤與扭曲星光已記錄。`;
+          message = `靠近${ev.bodyName ?? "黑洞"}觀測成功！借引力彈弓加速（航程 +4%）、採集奇異物質 +1，但潮汐力讓船體受損 ${dmg}%，消耗燃料 ${fuelCost}（${burn.detail}）。吸積盤與扭曲星光已記錄。`;
         } else {
           const dmg = Math.round((10 + rng(s) * 10) * defense);
           s.hull = clamp(s.hull - dmg, 1, 100);
           if (s.leg) s.leg.traveledKm = Math.max(0, s.leg.traveledKm - s.leg.distanceKm * 0.03);
           for (const c of aliveCrew(s)) c.morale = clamp(c.morale - 8, 0, 100);
-          message = `靠${ev.bodyName ?? "黑洞"}太近了！引力拉扯船體受損 ${dmg}%、航程倒退 3%、船員驚魂未定，消耗燃料 ${fuelCost} 才掙脫。黑洞已記錄，下次繞遠一點。`;
+          message = `靠${ev.bodyName ?? "黑洞"}太近了！引力拉扯船體受損 ${dmg}%、航程倒退 3%、船員驚魂未定，消耗燃料 ${fuelCost}（${burn.detail}）才掙脫。黑洞已記錄，下次繞遠一點。`;
         }
       } else if (args.choice === "detour") {
         const fuelCost = 30;
-        if (res(s, "fuel") < fuelCost) throw new Error(`燃料不足，繞行需要 ${fuelCost} 單位燃料。`);
-        s.resources.fuel = res(s, "fuel") - fuelCost;
+        const burn = requireFuel(s, fuelCost, "繞行");
         if (s.leg) s.leg.traveledKm = Math.max(0, s.leg.traveledKm - s.leg.distanceKm * 0.03);
         message = ev.kind === "blackhole"
-          ? `繞行避開${ev.bodyName ?? "黑洞"}的引力範圍，消耗 ${fuelCost} 燃料，航程稍微拉長。黑洞吸積盤已記錄進已探險清單與飛行路徑。`
-          : `成功繞開「${ev.title}」，消耗 ${fuelCost} 燃料，航程稍微拉長。`;
+          ? `繞行避開${ev.bodyName ?? "黑洞"}的引力範圍，消耗 ${fuelCost} 燃料（${burn.detail}），航程稍微拉長。黑洞吸積盤已記錄進已探險清單與飛行路徑。`
+          : `成功繞開「${ev.title}」，消耗 ${fuelCost} 燃料（${burn.detail}），航程稍微拉長。`;
       } else if (args.choice === "flee") {
         const fuelCost = 50;
-        if (res(s, "fuel") < fuelCost) throw new Error(`燃料不足，逃離需要 ${fuelCost} 單位燃料。`);
-        s.resources.fuel = res(s, "fuel") - fuelCost;
+        const burn = requireFuel(s, fuelCost, "逃離");
         const dmg = Math.round((4 + rng(s) * 8) * defense);
         s.hull = clamp(s.hull - dmg, 1, 100);
         message = ev.kind === "blackhole"
-          ? `加速逃離${ev.bodyName ?? "黑洞"}引力，船體受損 ${dmg}%，消耗 ${fuelCost} 燃料。黑洞已記錄進已探險清單與飛行路徑。`
-          : `全速逃離「${ev.title}」，船體受損 ${dmg}%，消耗 ${fuelCost} 燃料。`;
+          ? `加速逃離${ev.bodyName ?? "黑洞"}引力，船體受損 ${dmg}%，消耗 ${fuelCost} 燃料（${burn.detail}）。黑洞已記錄進已探險清單與飛行路徑。`
+          : `全速逃離「${ev.title}」，船體受損 ${dmg}%，消耗 ${fuelCost} 燃料（${burn.detail}）。`;
       } else if (args.choice === "fight") {
         if (ev.kind === "blackhole") throw new Error("黑洞不能迎戰：請選擇繞行、加速逃離，或靠近觀測。");
         const hasLaser = s.tech.includes("laser");
@@ -2362,6 +2934,13 @@ export const Actions = {
         s.resources.parts = res(s, "parts") + 8;
         extra = "，並回收金屬零件 +8";
       }
+      const mineFeed: Record<string, Record<string, number>> = {
+        moon: { he3: 1 }, mars: { ice: 1, methane: 10 }, belt: { xenon: 8, crude: 8 },
+        jupiter: { methane: 25, hydrogen: 4 }, saturn: { hydrogen: 3, ice: 2 },
+        kuiper: { methane: 20, ice: 2 }, oort: { antimatter: 1 }, proxima: { exotic: 1 },
+      };
+      const feedText = applyKindRecord(s, mineFeed[dest.id] ?? {});
+      if (feedText) extra += `，燃料原料入庫：${feedText}`;
       upsertExplored(s, exploredFromDestination(dest.id, "抵達停靠・採礦", Date.now(), `在${dest.name}採礦取得${dest.mineName}。`));
       const message = `在${dest.name}採礦完成：${dest.mineName} +${yieldAmt}${extra}。${heroPresent(s, "hulk") ? "（浩克幫忙，產量 ×2）" : ""}`;
       s.lastSummary = message;
@@ -2407,7 +2986,8 @@ export const Actions = {
       const newEngine = engineFor[tech.id];
       if (newEngine) {
         s.engineId = newEngine;
-        message += ` 已換裝${engineOf(newEngine).name}，航速大幅提升。`;
+        const starter = addFuelBundle(s, 60, newEngine);
+        message += ` 已換裝${engineOf(newEngine).name}，航速大幅提升。燃料需求換成${engineOf(newEngine).fuelLabel}，附試車燃料（${starter}）；舊燃料保留，可精煉轉換或等換船使用。`;
       }
       if (tech.id === "armor") s.hull = clamp(s.hull + 15, 0, 100);
       s.lastSummary = message;
@@ -2552,6 +3132,129 @@ export const Actions = {
     },
   }),
 
+  // ------------------------------------------ v10 nearby scan + refining
+  scanNearby: defineAction({
+    description: "AI 附近探測：依目前位置與航向掃描附近小行星／小星球，列出候選清單（名稱、距離、方位、類型提示、預估資源、探險難度、降落燃料消耗）供選擇偏航探險；耗電力 8，冷卻 15 分鐘。自動探測每 3–6 小時也會掃一次。",
+    request: z.object({ token: tokenField }),
+    response: z.object({ ok: z.boolean(), message: z.string() }),
+    async handler(ctx, args) {
+      await requireControl(ctx, args.token);
+      const s = await tick(ctx);
+      if (s.phase === "prelaunch") throw new Error("發射後才能探測附近天體。");
+      if (s.missionEnded) throw new Error("任務已結束，無法探測。");
+      const now = Date.now();
+      const cooldownMs = 15 * 60_000;
+      const since = now - (s.fuelSystem.lastNearbyScanAt || 0);
+      if (s.fuelSystem.lastNearbyScanAt > 0 && since < cooldownMs && s.nearbyCandidates.length > 0) {
+        throw new Error(`附近探測冷卻中，還需約 ${Math.ceil((cooldownMs - since) / 60000)} 分鐘才能再掃；目前清單還有 ${s.nearbyCandidates.length} 個候選可選，下次自動探測約 ${new Date(s.nextExplorationAt).toLocaleTimeString("zh-TW", { timeZone: "Asia/Taipei", hour12: false })}。`);
+      }
+      if (res(s, "power") < 8) {
+        throw new Error(`電力不足，AI 附近探測需要 8 單位電力（目前 ${Math.floor(res(s, "power"))}）。等太陽能充電（目前約 +${fuelInfo(s).solarPowerPerDay}/遊戲日）後再掃。`);
+      }
+      s.resources.power = res(s, "power") - 8;
+      const where = s.leg
+        ? `${destOf(s.leg.fromId).name}前往${destOf(s.leg.toId).name}的航線上（已飛 ${Math.round(legFrac(s) * 100)}%）`
+        : `${destOf(s.currentId).name}附近`;
+      let aiNames: { name: string; hint: string }[] | undefined;
+      try {
+        const generated = await ctx.inference.complete(
+          `為一款繁體中文宇宙任務遊戲想 3 個附近可探險天體的候選，飛船目前在「${where}」。每個給一個有想像力的中文短名（2-5字，不要加星球/小行星後綴）和一句類型提示（例如「疑似冰質小行星，表面有水冰反光」）。`,
+          {
+            schema: z.object({
+              candidates: z.array(z.object({
+                name: z.string().min(2).max(10),
+                hint: z.string().min(4).max(40),
+              })).min(3).max(3),
+            }),
+            timeout_secs: 25,
+          },
+        );
+        aiNames = generated.candidates;
+      } catch {
+        aiNames = undefined; // deterministic scan names still work
+      }
+      const message = runNearbyScan(s, now, aiNames);
+      s.lastSummary = message;
+      await saveState(ctx, s);
+      await addCommit(ctx, `AI 附近探測（手動，耗電力 8）：掃到 ${s.nearbyCandidates.map((c) => `${c.sourceName}（${c.bearing} ${c.distanceKm.toLocaleString()} km、預估${c.estResource}、難度${c.difficulty}、降落耗燃料 ${c.fuelCost}）`).join("、")}`);
+      ctx.invalidateQueries();
+      return { ok: true, message };
+    },
+  }),
+
+  chooseNearby: defineAction({
+    description: "選擇附近探測候選天體偏航探險：建立探險任務（1 小時內降落完整物資，逾時存入待處理減半），降落時依候選距離扣引擎燃料。",
+    request: z.object({ token: tokenField, candidateId: z.string().min(1).max(80) }),
+    response: z.object({ ok: z.boolean(), message: z.string() }),
+    async handler(ctx, args) {
+      await requireControl(ctx, args.token);
+      const s = await tick(ctx);
+      if (s.phase === "prelaunch") throw new Error("發射後才能探險。");
+      const candidate = s.nearbyCandidates.find((c) => c.id === args.candidateId);
+      if (!candidate) throw new Error("這個候選天體已飛離探測範圍或已被選擇，請重新探測附近天體。");
+      if (s.explorationTasks.length >= 12) {
+        throw new Error("探險任務清單已排滿（12 個），先完成或移除待處理任務再選新的候選。");
+      }
+      s.nearbyCandidates = s.nearbyCandidates.filter((c) => c.id !== candidate.id);
+      const task = taskFromCandidate(s, candidate);
+      s.explorationTasks = [...s.explorationTasks, task].slice(-12);
+      const timely = Date.now() <= task.deadlineAt;
+      const message = `已選擇偏航探險${candidate.sourceName}（${candidate.bearing}約 ${candidate.distanceKm.toLocaleString()} km、${candidate.typeHint}、預估${candidate.estResource}、難度${candidate.difficulty}）。降落耗燃料 ${candidate.fuelCost} 單位（目前可用約 ${Math.floor(fuelAvailable(s))} 單位，約可探險 ${Math.floor(fuelAvailable(s) / TYPICAL_LANDING_FUEL)} 次）。${timely ? "1 小時內降落得完整物資。" : "已超過 1 小時即時窗口，任務存入待處理、物資減半。"}在探險面板選數迴尺寸後降落。`;
+      pathHere(s, "exploration", `🔭 偏航探險${candidate.sourceName}`,
+        `偏航原因：AI 附近探測候選。${message}`, "deviation", Date.now());
+      s.lastSummary = message;
+      await saveState(ctx, s);
+      await addCommit(ctx, `選擇附近探險候選：${candidate.sourceName}（${candidate.bearing} ${candidate.distanceKm.toLocaleString()} km、預估${candidate.estResource}、難度${candidate.difficulty}、降落耗燃料 ${candidate.fuelCost}）`);
+      ctx.invalidateQueries();
+      return { ok: true, message };
+    },
+  }),
+
+  startRefine: defineAction({
+    description: "開始燃料精煉：廢棄物分解產甲烷、水電解產氫氧、水冰融化電解、原油精煉汽油、甲烷重組產液氫、氣體分離產氙。扣除原料後依船員遊戲時間完成入庫；研發燃料精煉廠產量 +40%、時間減半，高效回收系統提升廢棄物產甲烷。",
+    request: z.object({
+      token: tokenField,
+      recipeId: z.string().min(1).max(40),
+      batches: z.number().int().min(1).max(10),
+    }),
+    response: z.object({ ok: z.boolean(), message: z.string() }),
+    async handler(ctx, args) {
+      await requireControl(ctx, args.token);
+      const s = await tick(ctx);
+      if (s.phase === "prelaunch") throw new Error("發射後才能精煉燃料。");
+      if (s.fuelSystem.refining) {
+        const r = REFINE_RECIPES.find((x) => x.id === s.fuelSystem.refining!.recipeId);
+        throw new Error(`精煉爐忙碌中：正在${r?.name ?? "精煉"}（${s.fuelSystem.refining.batches} 批），完成入庫後才能開始下一批。`);
+      }
+      const quote = refineQuote(s, args.recipeId, args.batches);
+      if (!quote) throw new Error("找不到這個精煉配方。");
+      const missing = Object.entries(quote.inputs)
+        .filter(([k, v]) => kindStock(s, k) < v)
+        .map(([k, v]) => `${kindName(k)}需要 ${v}，目前 ${Math.floor(kindStock(s, k))}`);
+      if (missing.length > 0) {
+        throw new Error(`精煉原料不足：${missing.join("；")}（未扣除任何原料）。${FUEL_SUPPLY_HINT}`);
+      }
+      for (const [k, v] of Object.entries(quote.inputs)) setKindStock(s, k, kindStock(s, k) - v);
+      s.fuelSystem.refining = {
+        recipeId: quote.recipe.id,
+        batches: args.batches,
+        outputs: quote.outputs,
+        startedAtCrewSec: s.crewGameSec,
+        readyAtCrewSec: s.crewGameSec + quote.hours * 3600,
+      };
+      const outText = Object.entries(quote.outputs)
+        .map(([k, v]) => `${kindName(k)} +${v}`).join("、");
+      const inText = Object.entries(quote.inputs)
+        .map(([k, v]) => `${kindName(k)} -${v}`).join("、");
+      const message = `🧪 開始精煉：${quote.recipe.name}（${args.batches} 批，${inText}），約 ${quote.hours.toFixed(1)} 個船員遊戲小時後產出 ${outText} 入庫。精煉期間航行照常，離線也會計時。`;
+      s.lastSummary = message;
+      await saveState(ctx, s);
+      await addCommit(ctx, `開始精煉：${quote.recipe.name}（${args.batches} 批，${inText} → ${outText}）`);
+      ctx.invalidateQueries();
+      return { ok: true, message };
+    },
+  }),
+
   // ------------------------------------------------ exploration (數迴)
   // Slitherlink is not a free-play minigame: it only opens by landing on an
   // exploration task created by an asteroid / small-planet encounter.
@@ -2581,6 +3284,8 @@ export const Actions = {
       }
       const now = Date.now();
       const timely = explorationStatus(task, now) === "timely";
+      const landingFuel = task.fuelCost ?? 15;
+      const burn = requireFuel(s, landingFuel, `偏航降落${task.sourceName}探險`);
       const puzzle = generateSlitherlink(args.size, () => rng(s));
       task.status = "active";
       task.size = args.size;
@@ -2597,8 +3302,8 @@ export const Actions = {
       pathHere(s, "exploration", `🪨 降落${task.sourceName}`,
         `降落探險揭曉風格：${style.name}。完成數迴可得物資獎勵。`, "deviation", now);
       const message = timely
-        ? `已降落${task.sourceName}（即時探險加成），揭曉風格：${style.name}（${task.bodyDesc ?? style.desc}）已加入已探險清單。完成 ${args.size}×${args.size} 數迴可得食物 +${reward.food}、水 +${reward.water}、零件 +${reward.parts}、種子 +${reward.seeds}。`
-        : `已降落${task.sourceName}（延後探險，物資減少），揭曉風格：${style.name}（${task.bodyDesc ?? style.desc}）已加入已探險清單。完成 ${args.size}×${args.size} 數迴可得食物 +${reward.food}、水 +${reward.water}、零件 +${reward.parts}、種子 +${reward.seeds}。`;
+        ? `已降落${task.sourceName}（即時探險加成），揭曉風格：${style.name}（${task.bodyDesc ?? style.desc}）已加入已探險清單。完成 ${args.size}×${args.size} 數迴可得食物 +${reward.food}、水 +${reward.water}、零件 +${reward.parts}、種子 +${reward.seeds}，另有燃料原料入庫。降落耗燃料 ${landingFuel} 單位（${burn.detail}），可用剩約 ${Math.floor(fuelAvailable(s))} 單位。`
+        : `已降落${task.sourceName}（延後探險，物資減少），揭曉風格：${style.name}（${task.bodyDesc ?? style.desc}）已加入已探險清單。完成 ${args.size}×${args.size} 數迴可得食物 +${reward.food}、水 +${reward.water}、零件 +${reward.parts}、種子 +${reward.seeds}，另有燃料原料入庫。降落耗燃料 ${landingFuel} 單位（${burn.detail}），可用剩約 ${Math.floor(fuelAvailable(s))} 單位。`;
       s.lastSummary = message;
       await saveState(ctx, s);
       await addCommit(ctx, `降落探險：${task.sourceName}（${args.size}×${args.size} 數迴，${timely ? "即時探險加成" : "延後探險物資減半"}）`);
@@ -2630,9 +3335,13 @@ export const Actions = {
       s.resources.water = res(s, "water") + reward.water;
       s.resources.parts = res(s, "parts") + reward.parts;
       s.resources.seeds = res(s, "seeds") + reward.seeds;
-      upsertExplored(s, exploredFromTask(task, "探險完成", Date.now(), `數迴探險完成，取得食物 +${reward.food}、水 +${reward.water}、零件 +${reward.parts}、種子 +${reward.seeds}。`));
+      // Fuel feedstock by body style, into its own kind for refining /
+      // the engine that can burn it.
+      const feedstock = feedstockReward(task.bodyStyle ?? "rocky", task.size, task.timelyLocked);
+      const feedText = applyKindRecord(s, feedstock);
+      upsertExplored(s, exploredFromTask(task, "探險完成", Date.now(), `數迴探險完成，取得食物 +${reward.food}、水 +${reward.water}、零件 +${reward.parts}、種子 +${reward.seeds}，燃料原料：${feedText}。`));
       pathHere(s, "exploration", `🎁 探險完成：${task.sourceName}`,
-        `數迴答對領獎：食物 +${reward.food}、水 +${reward.water}、零件 +${reward.parts}、種子 +${reward.seeds}。`, "deviation", Date.now());
+        `數迴答對領獎：食物 +${reward.food}、水 +${reward.water}、零件 +${reward.parts}、種子 +${reward.seeds}，燃料原料：${feedText}。`, "deviation", Date.now());
       s.explorationTasks = s.explorationTasks.filter((t) => t.id !== task.id);
       s.explorationSolvedCount += 1;
       s.minigameLastAt = Date.now();
@@ -2640,7 +3349,7 @@ export const Actions = {
       const message =
         `🎉 數迴完成！${task.sourceName}探險成功（${task.size}×${task.size}，用時約 ${mins} 分鐘` +
         `${task.timelyLocked ? "，即時探險加成" : "，延後探險物資減半"}${task.hintsUsed > 0 ? `，使用 ${task.hintsUsed} 次提示` : ""}${task.answerRevealed ? "，曾付物資看答案" : ""}${heroEffects(s).explorationBonus > 0 ? `，英雄加成 +${Math.round(heroEffects(s).explorationBonus * 100)}%` : ""}）：` +
-        `食物 +${reward.food}、水 +${reward.water}、零件 +${reward.parts}、種子 +${reward.seeds}。`;
+        `食物 +${reward.food}、水 +${reward.water}、零件 +${reward.parts}、種子 +${reward.seeds}，燃料原料入庫：${feedText}（可用燃料約 ${Math.floor(fuelAvailable(s))} 單位，可再探險約 ${Math.floor(fuelAvailable(s) / TYPICAL_LANDING_FUEL)} 次）。`;
       s.lastSummary = message;
       await saveState(ctx, s);
       await addCommit(ctx, message);
@@ -3233,8 +3942,15 @@ export const Actions = {
       if (existing) {
         message = `改往附近的${existing.sourceName}等待並尋找物資：完成數迴探險可得補給。救援／物資艙仍會照 ETA 過來會合。`;
       } else if (s.explorationTasks.length < 12) {
-        const spawnMsg = spawnExploration(s, now);
-        message = `改去附近小行星等待並尋找物資。${spawnMsg}救援／物資艙仍會照 ETA 過來會合。`;
+        if (s.nearbyCandidates.length === 0) runNearbyScan(s, now);
+        const nearest = [...s.nearbyCandidates].sort((a, b) => a.distanceKm - b.distanceKm)[0];
+        if (nearest) {
+          s.nearbyCandidates = s.nearbyCandidates.filter((c) => c.id !== nearest.id);
+          s.explorationTasks = [...s.explorationTasks, taskFromCandidate(s, nearest)].slice(-12);
+          message = `改去附近的${nearest.sourceName}等待並尋找物資（${nearest.bearing}約 ${nearest.distanceKm.toLocaleString()} km、預估${nearest.estResource}、降落耗燃料 ${nearest.fuelCost}）：完成數迴探險可得補給與燃料原料。救援／物資艙仍會照 ETA 過來會合。`;
+        } else {
+          message = "附近暫時沒有可探險天體，先等下一次 AI 附近探測；救援／物資艙仍會照 ETA 抵達。";
+        }
       } else {
         message = "附近探險任務已排滿，先完成手邊的數迴探險取得物資；救援／物資艙仍會照 ETA 抵達。";
       }
@@ -3331,14 +4047,11 @@ export const Actions = {
       const delta = clamp(args.delta, -1, 1);
       if (Math.abs(delta) < 0.05) throw new Error("搖桿偏航量太小，請往左或往右推多一點。");
       const fuelCost = Math.max(1, Math.round(Math.abs(delta) * 10));
-      if (res(s, "fuel") < fuelCost) {
-        throw new Error(`燃料不足，偏航需要 ${fuelCost} 單位燃料（目前 ${Math.floor(res(s, "fuel"))}）。`);
-      }
+      const burn = requireFuel(s, fuelCost, "搖桿偏航");
       const treasure = s.treasures.find(
         (x) => x.status === "available" && (!args.targetTreasureId || x.id === args.targetTreasureId),
       );
       const before = s.shipLateral;
-      s.resources.fuel = res(s, "fuel") - fuelCost;
       s.shipLateral = clamp(s.shipLateral + delta, -1, 1);
       // Deviation lengthens the trip a little.
       s.leg.traveledKm = Math.max(0, s.leg.traveledKm - s.leg.distanceKm * 0.004 * Math.abs(delta));
@@ -3354,7 +4067,7 @@ export const Actions = {
         ? Math.abs(s.shipLateral - treasure.lateral) <= 0.28
         : false;
       const message =
-        `🕹 搖桿偏航：往${direction}偏航（位置 ${before.toFixed(2)} → ${s.shipLateral.toFixed(2)}），原因：${reason}，耗燃料 ${fuelCost}，航程稍微拉長，之後自動修正回原航線。` +
+        `🕹 搖桿偏航：往${direction}偏航（位置 ${before.toFixed(2)} → ${s.shipLateral.toFixed(2)}），原因：${reason}，耗燃料 ${fuelCost}（${burn.detail}），航程稍微拉長，之後自動修正回原航線。` +
         (collectedTreasure
           ? ` 已取得寶物${collectedTreasure.icon}${collectedTreasure.name}（${collectedTreasure.rewardText}）！`
           : treasure && treasure.status === "available"
@@ -3364,7 +4077,7 @@ export const Actions = {
             : " 目前前方沒有寶物點。");
       s.lastSummary = message;
       pathHere(s, "deviation", `🕹 往${direction}偏航`,
-        `偏航原因：${reason}。燃料 -${fuelCost}，位置 ${before.toFixed(2)} → ${s.shipLateral.toFixed(2)}。${collectedTreasure ? `結果：取得${collectedTreasure.name}（${collectedTreasure.rewardText}）。` : "結果：等待經過寶物點或自動修正回航線。"}`,
+        `偏航原因：${reason}。燃料 -${fuelCost}（${burn.detail}），位置 ${before.toFixed(2)} → ${s.shipLateral.toFixed(2)}。${collectedTreasure ? `結果：取得${collectedTreasure.name}（${collectedTreasure.rewardText}）。` : "結果：等待經過寶物點或自動修正回航線。"}`,
         "deviation", Date.now());
       await saveState(ctx, s);
       await addCommit(ctx, message);

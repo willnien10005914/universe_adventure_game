@@ -68,3 +68,40 @@ Friend/spectator button compact sizing: no new external source, no
 state-shape change. The button drops its 12rem minimum width and uses
 smaller padding/font on phones with nowrap, so it stays on one line
 without squeezing neighbouring controls.
+
+Mobile toolbar re-layout: no new external source, no state-shape change.
+On phones the top status bar is two tidy rows (status badge + Taipei
+time, then time-speed select + shortened "👁 朋友觀看" button; UTC hidden
+on phones), spectator header likewise (short badge/time, full-width
+update/back buttons), and screen-tab subtitles shorten on phones.
+Desktop keeps full labels in one row.
+
+Nearby scan + engine-specific fuel system (v10): no new external source.
+The AI nearby scan lists candidate asteroids/small planets near the
+current position/heading (name, distance, bearing, type hint, estimated
+resource, difficulty, landing fuel cost); manual scans use ctx.inference
+only for candidate names/hints with a deterministic fallback, automatic
+scans every 3-6h are deterministic. Choosing a candidate creates the
+same exploration task as before (1h timely window, queued at half).
+Fuel is split by kind (kerosene, methane, liquid oxygen, xenon, liquid
+hydrogen, helium-3, antimatter, exotic, power, waste, crude, ice);
+each engine burns only compatible kinds (chem: kerosene/methane+LOX,
+sail: sunlight/power, ion: xenon+power with power-plasma fallback,
+nuclear: liquid hydrogen, fusion: helium-3, antimatter, warp: exotic).
+Cruise/departure/deviation/landing/detour/flee burn fuel units;
+weapons burn power. Waste from crew+ship, solar charging by distance
+from the Sun, exploration feedstock by body style, and timed refining
+recipes (waste->methane, water electrolysis, ice, crude->kerosene,
+methane reforming, gas separation->xenon) replenish it; rescue/base
+supply arrives in engine-compatible kinds and old stock is retained.
+Legacy generic fuel converts 1:1 into the current engine's primary kind
+plus a methane/LOX/waste buffer; mission never resets and empty tanks
+coast at quarter speed instead of stranding.
+
+Cockpit bridge redesign: no new external source, no state-shape change.
+The window scene + HUD derive from existing state (leg/traveledKm/ETA from
+App, destination + planet catalog data, nearbyCandidates, exploration
+tasks, treasures, pendingEvent, crew, temporaryCrew, crewOs, fuelInfo).
+The practice drone/simulated attack was removed: enemy + weak point render
+only during a real aliens/alienCreature event; firing still goes through
+fireLaser and steering through steerShip, both server-validated.
