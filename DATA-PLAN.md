@@ -215,3 +215,24 @@ nickname / star name / short name, stores the nickname, and its
 highlight + skill-lesson log lines carry the star name beside the
 nickname; updateCrewProfiles reports the same way. Old log entries are
 not rewritten. Mission never resets.
+
+Galaxy-scale map layers (ported from the original static game
+yu-zhou-ren-wu-you-xi, whose index.html LAYERS/drawMap the owner asked to
+import because the new map's galaxy layers rendered only as small dots):
+no new external source, no state-shape change, client-only. The 9
+log-scale layers (Earth/Moon, inner solar system + asteroid belt, outer
+solar system + Pluto/Kuiper belt, heliosphere/Oort cloud, nearby stars
+incl. Proxima 4.24 ly, Milky Way ~100k ly with Orion-arm Sun position and
+Sagittarius A*, Local Group with Andromeda ~2.5M ly, Virgo/Laniakea
+supercluster ~500M ly, observable universe ~93B ly with CMB particle
+horizon) now draw the original scenes: spiral-galaxy star arms, galaxy
+clusters, cosmic web, Oort shell, star crosses, with per-layer
+scale/ruler/description labelled log-scale not-to-scale and tappable
+scene:<name> info bubbles. Layer switching is a horizontally scrollable
+chip row (galaxy layers highlighted) plus a "拉遠看銀河系" quick button;
+at far layers the rocket is ringed with its position named （太陽系・獵戶臂 /
+銀河系內 / 本星系群內） and its label shows the current leg, green target
+route / deviation-on-rocket-tap / single info bubble unchanged. Future
+galaxy destinations already exist as selectable destinations （比鄰星，
+銀河系中心） in the route list. Mission never resets. GitHub sync of this
+change is done by the main agent (repo willnien10005914/universe_adventure_game).

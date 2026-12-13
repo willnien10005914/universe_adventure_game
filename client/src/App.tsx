@@ -272,17 +272,23 @@ function MissionLog({ commits }: { commits: Commit[] }) {
 // ------------------------------------------------------------- map layers
 
 type Body = { name: string; color: string; size: number; frac: number; angle: number; diameterKm?: number; ring?: "strong" | "faint" };
-type Layer = { name: string; scale: string; maxKm: number; center: string; centerColor: string; bodies: Body[] };
+// Nine logarithmic map layers ported from the original static game
+// (yu-zhou-ren-wu-you-xi): Earth/Moon -> inner/outer solar system ->
+// heliosphere/Oort cloud -> nearby stars -> Milky Way -> Local Group ->
+// Laniakea supercluster -> observable universe. Log scale, not to scale.
+type Layer = { name: string; short: string; scale: string; ruler: string; desc: string; maxKm: number; center: string; centerColor: string; bodies: Body[] };
 const LAYERS: Layer[] = [
   {
-    name: "地球與月球", scale: "約 40 萬 km", maxKm: 6e5, center: "地球・台北", centerColor: "#4da3ff",
+    name: "地球與月球", short: "地球月球", scale: "約 40 萬 km", ruler: "384,400 km", maxKm: 6e5, center: "地球・台北", centerColor: "#4da3ff",
+    desc: "台北在地球表面，月球繞地球運行。這是任務的第一站。",
     bodies: [
       { name: "月球", color: "#cfd6e4", size: 9, frac: 0.72, angle: -0.7, diameterKm: 3474 },
       { name: "太空站", color: "#ffd28f", size: 4, frac: 0.3, angle: 2.4 },
     ],
   },
   {
-    name: "內太陽系", scale: "約 4 億 km", maxKm: 5e8, center: "太陽", centerColor: "#ffd23c",
+    name: "內太陽系", short: "內太陽系", scale: "約 5 億 km", ruler: "1 AU ≈ 1.5 億 km", maxKm: 5e8, center: "太陽", centerColor: "#ffd23c",
+    desc: "水星、金星、地球、火星，與火星—木星之間的小行星帶（黃帶區）。目前月球 → 火星就在這一層。",
     bodies: [
       { name: "水星", color: "#b8a89a", size: 5, frac: 0.34, angle: 0.6, diameterKm: 4879 },
       { name: "金星", color: "#e8c88a", size: 7, frac: 0.46, angle: 2.2, diameterKm: 12104 },
@@ -292,7 +298,8 @@ const LAYERS: Layer[] = [
     ],
   },
   {
-    name: "外太陽系", scale: "約 60 億 km", maxKm: 8e9, center: "太陽", centerColor: "#ffd23c",
+    name: "外太陽系", short: "外太陽系", scale: "約 100 億 km", ruler: "10 AU", maxKm: 8e9, center: "太陽", centerColor: "#ffd23c",
+    desc: "木星、土星、天王星、海王星、冥王星與古柏帶。",
     bodies: [
       { name: "地球", color: "#4da3ff", size: 5, frac: 0.42, angle: -0.7, diameterKm: 12742 },
       { name: "黃帶區", color: "#f2c94c", size: 5, frac: 0.55, angle: -0.2 },
@@ -300,11 +307,13 @@ const LAYERS: Layer[] = [
       { name: "土星", color: "#e8d29a", size: 10, frac: 0.76, angle: 2.6, diameterKm: 116460, ring: "strong" },
       { name: "天王星", color: "#8fd8e8", size: 8, frac: 0.86, angle: -2.4, diameterKm: 50724, ring: "faint" },
       { name: "海王星", color: "#5a7dff", size: 8, frac: 0.92, angle: 0.2, diameterKm: 49244, ring: "faint" },
+      { name: "冥王星", color: "#c9b8a8", size: 4, frac: 0.94, angle: 0.85, diameterKm: 2377 },
       { name: "古柏帶", color: "#b8e8f2", size: 5, frac: 0.97, angle: -1.2 },
     ],
   },
   {
-    name: "日球層與歐特雲", scale: "約 1.5 兆 km（10 萬 AU）", maxKm: 2e13, center: "太陽", centerColor: "#ffd23c",
+    name: "日球層與歐特雲", short: "歐特雲", scale: "約 0.03–3.2 光年（推測）", ruler: "1 光年", maxKm: 2e13, center: "太陽", centerColor: "#ffd23c",
+    desc: "太陽風吹出的日球層之外，是推測中的歐特雲彗星殼；整個太陽系在這層縮成太陽旁的一個小點。",
     bodies: [
       { name: "古柏帶", color: "#b8e8f2", size: 6, frac: 0.52, angle: -1.2 },
       { name: "日球層頂", color: "#7ee8a2", size: 5, frac: 0.66, angle: 0.9 },
@@ -312,45 +321,82 @@ const LAYERS: Layer[] = [
     ],
   },
   {
-    name: "鄰近恆星", scale: "約 12 光年", maxKm: 1.2e14, center: "太陽", centerColor: "#ffd23c",
+    name: "鄰近恆星", short: "鄰近恆星", scale: "約 30 光年", ruler: "4.24 光年（比鄰星）", maxKm: 1.2e14, center: "太陽", centerColor: "#ffd23c",
+    desc: "比鄰星（4.24 光年）、天狼星（8.6 光年）、織女星（25 光年）。比鄰星可選為航向目的地。",
     bodies: [
       { name: "比鄰星", color: "#ff9a8a", size: 7, frac: 0.62, angle: -0.9 },
       { name: "半人馬座 α", color: "#ffe9a8", size: 8, frac: 0.66, angle: -0.55 },
       { name: "巴納德星", color: "#ffb3e2", size: 6, frac: 0.74, angle: 1.8 },
       { name: "天狼星", color: "#cfe4ff", size: 9, frac: 0.92, angle: 2.7 },
+      { name: "織女星", color: "#dfeaf8", size: 8, frac: 0.95, angle: 0.6 },
     ],
   },
   {
-    name: "銀河系", scale: "直徑約 10 萬光年", maxKm: 9.5e17, center: "銀心（人馬座 A*）", centerColor: "#ffe9a8",
+    name: "銀河系", short: "🌌 銀河系", scale: "直徑約 10 萬光年", ruler: "1 萬光年", maxKm: 9.5e17, center: "銀心（人馬座 A*）", centerColor: "#ffe9a8",
+    desc: "棒旋星系：太陽位在獵戶臂，銀心是超大質量黑洞人馬座 A*（約 2.6 萬光年，可選為航向目的地）。火箭目前在太陽系位置。",
     bodies: [
       { name: "太陽（獵戶臂）", color: "#ffd23c", size: 6, frac: 0.55, angle: -0.8 },
       { name: "英仙臂", color: "#8fd8e8", size: 5, frac: 0.78, angle: 0.7 },
+      { name: "人馬臂", color: "#ffd28f", size: 5, frac: 0.62, angle: 1.7 },
       { name: "矩尺臂", color: "#c3a6ff", size: 5, frac: 0.7, angle: 2.5 },
     ],
   },
   {
-    name: "本星系群", scale: "約 1,000 萬光年", maxKm: 9.5e19, center: "銀河系", centerColor: "#cfe4ff",
+    name: "本星系群", short: "🌌 本星系群", scale: "約 1,000 萬光年", ruler: "250 萬光年（仙女座）", maxKm: 9.5e19, center: "銀河系", centerColor: "#cfe4ff",
+    desc: "約 80 個星系：銀河系、仙女座星系（約 250 萬光年）、三角座星系與大小麥哲倫雲。火箭在銀河系裡。",
     bodies: [
       { name: "仙女座星系", color: "#ffb3e2", size: 11, frac: 0.58, angle: -0.6 },
       { name: "三角座星系", color: "#8fd8e8", size: 8, frac: 0.72, angle: 0.4 },
       { name: "大麥哲倫雲", color: "#7ee8a2", size: 6, frac: 0.4, angle: 2.2 },
+      { name: "小麥哲倫雲", color: "#ffe9b0", size: 5, frac: 0.5, angle: 2.75 },
     ],
   },
   {
-    name: "拉尼亞凱亞超星系團", scale: "約 5 億光年", maxKm: 4.7e21, center: "本星系群", centerColor: "#cfe4ff",
+    name: "拉尼亞凱亞超星系團", short: "🌌 超星系團", scale: "約 5 億光年", ruler: "1 億光年", maxKm: 4.7e21, center: "本星系群", centerColor: "#cfe4ff",
+    desc: "包含室女座超星系團在內的巨大星系結構，我們只是其中一員；星系正被巨引源方向拉動。",
     bodies: [
       { name: "室女座星系團", color: "#ffd28f", size: 10, frac: 0.55, angle: -0.4 },
       { name: "巨引源", color: "#ff9a8a", size: 9, frac: 0.85, angle: 1.2 },
+      { name: "長蛇座星系團", color: "#e8c5ff", size: 8, frac: 0.7, angle: 2.4 },
+      { name: "半人馬座星系團", color: "#ffe9b0", size: 8, frac: 0.78, angle: 0.15 },
+      { name: "孔雀-印第安座超星系團", color: "#9fe8c9", size: 8, frac: 0.66, angle: -2.2 },
     ],
   },
   {
-    name: "可觀測宇宙", scale: "直徑約 930 億光年", maxKm: 8.8e23, center: "我們的位置", centerColor: "#5fc94e",
+    name: "可觀測宇宙", short: "🌌 可觀測宇宙", scale: "直徑約 930 億光年", ruler: "100 億光年", maxKm: 8.8e23, center: "我們的位置", centerColor: "#5fc94e",
+    desc: "粒子視界以內能被我們看到的範圍，邊緣是宇宙微波背景。邊界外未知——這不是宇宙的全部。",
     bodies: [
       { name: "拉尼亞凱亞", color: "#ffd28f", size: 8, frac: 0.42, angle: -0.4 },
       { name: "宇宙微波背景邊界", color: "#b8c8ff", size: 6, frac: 0.97, angle: 2.8 },
     ],
   },
 ];
+
+// Tappable galaxy-scale landmarks (scene:<name> info bubbles).
+const SCENE_INFO: Record<string, string[]> = {
+  "日球層頂": ["太陽風與星際介質交界，航海家 1 號已穿越，距太陽約 120 AU。"],
+  "半人馬座 α": ["離太陽最近的恆星系統（約 4.37 光年），比鄰星是它的伴星。"],
+  "巴納德星": ["紅矮星，約 6 光年，是自行速度最快的恆星。"],
+  "天狼星": ["夜空最亮的恆星，約 8.6 光年，有一顆白矮星伴星天狼星 B。"],
+  "織女星": ["天琴座主星，約 25 光年，曾是北極星，未來還會再當一次。"],
+  "太陽（獵戶臂）": ["我們的位置：太陽在銀河系獵戶臂（本地臂）上，距銀心約 2.6 萬光年，繞銀心一圈約 2.3 億年。火箭目前就在太陽系內。"],
+  "英仙臂": ["銀河系主要旋臂之一，在獵戶臂外側。"],
+  "人馬臂": ["銀河系主要旋臂之一，在獵戶臂內側、朝銀心方向。"],
+  "矩尺臂": ["銀河系內側旋臂，靠近銀心棒狀結構。"],
+  "銀河系（我們）": ["棒旋星系，直徑約 10 萬光年，約 1,000–4,000 億顆恆星。火箭在其中的太陽系。"],
+  "仙女座星系": ["本星系群最大星系，距我們約 250 萬光年，正朝銀河系靠近，約 45 億年後可能合併。"],
+  "三角座星系": ["本星系群第三大星系，距我們約 273 萬光年。"],
+  "大麥哲倫雲": ["銀河系的衛星星系，距我們約 16 萬光年。"],
+  "小麥哲倫雲": ["銀河系的衛星星系，距我們約 20 萬光年。"],
+  "本星系群（我們）": ["約 80 個星系組成的星系群，銀河系與仙女座是其中最大的兩個。火箭在銀河系裡。"],
+  "室女座星系團": ["距我們約 5,400 萬光年，約 1,300 個星系，是拉尼亞凱亞的核心之一。"],
+  "巨引源": ["拉尼亞凱亞深處的引力異常區，周圍星系正被它拉動。"],
+  "長蛇座星系團": ["拉尼亞凱亞內的星系團之一。"],
+  "半人馬座星系團": ["拉尼亞凱亞內的星系團之一，靠近巨引源方向。"],
+  "孔雀-印第安座超星系團": ["我們所屬的超星系團結構，本星系群在它的邊緣。"],
+  "拉尼亞凱亞": ["我們所屬的超星系團，約 5 億光年寬，含約 10 萬個星系。"],
+  "宇宙微波背景邊界": ["粒子視界：約 138 億年前大霹靂留下的微波背景輻射（2.7K）。可觀測宇宙直徑約 930 億光年，邊界外未知。"],
+};
 
 function pixelCircle(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, color: string) {
   const step = Math.max(2, Math.round(r / 4));
@@ -362,6 +408,63 @@ function pixelCircle(ctx: CanvasRenderingContext2D, x: number, y: number, r: num
   }
   ctx.fillStyle = "rgba(255,255,255,0.35)";
   ctx.fillRect(x - r * 0.45, y - r * 0.55, step, step);
+}
+
+
+// ---- galaxy-scale scene drawing (ported from the original static game) ----
+function seededRand(seed: number) {
+  let v = seed % 2147483648;
+  if (v <= 0) v += 2147483647;
+  return () => {
+    v = (v * 1103515245 + 12345) % 2147483648;
+    return v / 2147483648;
+  };
+}
+function mapLabel(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, color = "#dbe6ff", bold = false) {
+  ctx.font = `${bold ? "bold " : ""}11px 'Noto Sans TC', sans-serif`;
+  ctx.textAlign = "center";
+  const w = ctx.measureText(text).width;
+  ctx.fillStyle = "rgba(2,6,16,0.82)";
+  ctx.fillRect(x - w / 2 - 3, y - 11, w + 6, 16);
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, y + 1);
+}
+// Pixel spiral galaxy: 4 arms of star dots, warm core, tilted disk.
+function drawSpiralGalaxy(
+  ctx: CanvasRenderingContext2D, x: number, y: number, r: number,
+  seed: number, tilt = 0.72, armColor = "rgba(210,228,255,0.85)",
+) {
+  const rnd = seededRand(seed);
+  for (let arm = 0; arm < 4; arm++) {
+    for (let i = 0; i < 300; i++) {
+      const t = Math.pow(rnd(), 0.75);
+      const ang = (arm * Math.PI) / 2 + t * 2.6 + (rnd() - 0.5) * 0.5;
+      const rad = t * r;
+      ctx.fillStyle = t < 0.18 ? "rgba(255,220,160,0.95)" : rnd() < 0.25 ? "rgba(150,190,255,0.9)" : armColor;
+      const sz = t < 0.15 ? 3 : 2;
+      ctx.fillRect(x + Math.cos(ang) * rad, y + Math.sin(ang) * rad * tilt, sz, sz);
+    }
+  }
+  // central bar + bright core
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(-0.5);
+  ctx.fillStyle = "rgba(255,217,160,0.35)";
+  ctx.fillRect(-r * 0.3, -r * 0.05, r * 0.6, r * 0.1);
+  ctx.restore();
+  pixelCircle(ctx, x, y, Math.max(5, r * 0.09), "#ffd76a");
+}
+// Loose cluster of galaxy dots (supercluster / dwarf galaxy).
+function drawCluster(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, color: string, seed: number, count = 170) {
+  const rnd = seededRand(seed);
+  for (let i = 0; i < count; i++) {
+    const ang = rnd() * Math.PI * 2;
+    const rad = Math.pow(rnd(), 0.6) * r;
+    ctx.globalAlpha = 0.2 + rnd() * 0.75;
+    ctx.fillStyle = color;
+    ctx.fillRect(x + Math.cos(ang) * rad, y + Math.sin(ang) * rad * 0.8, 2.5, 2.5);
+  }
+  ctx.globalAlpha = 1;
 }
 
 function drawRocket(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, flame: boolean) {
@@ -674,6 +777,7 @@ function UniverseMap(props: {
     const baseR = Math.min(size.w, size.h) * 0.42 * view.scale;
     const px = (u: { ux: number; uy: number }) => ({ x: cx + u.ux * baseR, y: cy + u.uy * baseR });
     const hits: { id: string; x: number; y: number; r: number; planetId?: string }[] = [];
+    if (layer <= 2) {
     // orbit rings
     ctx.strokeStyle = "rgba(120,150,220,0.25)";
     ctx.lineWidth = 1;
@@ -690,6 +794,18 @@ function UniverseMap(props: {
     ctx.fillText(L.center, cx, cy + Math.max(10, baseR * 0.07) + 16);
     if (layer === 0) hits.push({ id: "earth", x: cx, y: cy, r: 40, planetId: "earth" });
     else hits.push({ id: "center", x: cx, y: cy, r: 38 });
+
+    // Asteroid belt (layer 1) / Kuiper belt (layer 2) dot rings.
+    if (layer === 1 || layer === 2) {
+      const rndB = seededRand(layer === 1 ? 99 : 55);
+      const ringFrac = layer === 1 ? 0.84 : 0.97;
+      for (let i = 0; i < 150; i++) {
+        const ang = rndB() * Math.PI * 2;
+        const rad = ringFrac - 0.045 + rndB() * 0.09;
+        ctx.fillStyle = layer === 1 ? (rndB() < 0.2 ? "#ffc53d" : "#a8895a") : "rgba(150,200,255,0.75)";
+        ctx.fillRect(cx + Math.cos(ang) * baseR * rad, cy + Math.sin(ang) * baseR * rad, 3, 3);
+      }
+    }
     // bodies: unexplored planets/destinations are silhouettes with a
     // question mark — no surface, ring, diameter, or resource details
     // until arrived at, landed on, or scanned (then they join the list).
@@ -772,9 +888,218 @@ function UniverseMap(props: {
         hits.push({ id: destId ?? planetId!, x: bx, y: by, r: 36, planetId });
       }
     }
+
+    } else {
+      // ---- galaxy-scale scenes (layers 3-8), ported from the original
+      // static game's map: Oort shell, nearby stars, spiral Milky Way,
+      // Local Group galaxies, Laniakea clusters, observable universe.
+      const bodyPos = (b: Body) => ({ x: cx + Math.cos(b.angle) * baseR * b.frac, y: cy + Math.sin(b.angle) * baseR * b.frac });
+      const sceneHit = (name: string, x: number, y: number, r = 40) => hits.push({ id: `scene:${name}`, x, y, r });
+      if (layer === 3) {
+        // Oort cloud shell of comet dots around the heliosphere.
+        const rnd = seededRand(123);
+        for (let i = 0; i < 420; i++) {
+          const ang = rnd() * Math.PI * 2;
+          const rad = 0.55 + Math.pow(rnd(), 0.7) * 0.5;
+          ctx.fillStyle = `rgba(183,140,255,${0.3 + rnd() * 0.6})`;
+          ctx.fillRect(cx + Math.cos(ang) * baseR * rad, cy + Math.sin(ang) * baseR * rad * 0.92, 3, 3);
+        }
+        ctx.save();
+        ctx.setLineDash([5, 7]);
+        ctx.strokeStyle = "rgba(183,140,255,0.45)";
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.ellipse(cx, cy, baseR * 1.05, baseR * 0.97, 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.setLineDash([4, 5]);
+        ctx.strokeStyle = "rgba(126,232,162,0.6)";
+        ctx.beginPath(); ctx.arc(cx, cy, baseR * 0.66, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = "rgba(150,200,255,0.5)";
+        ctx.beginPath(); ctx.arc(cx, cy, baseR * 0.52, 0, Math.PI * 2); ctx.stroke();
+        ctx.restore();
+        pixelCircle(ctx, cx, cy, 8, "#ffb03d");
+        mapLabel(ctx, "太陽系（縮成一點）", cx, cy + 26, "#ffc53d", true);
+        mapLabel(ctx, "歐特雲（推測 0.03–3.2 光年）", cx, cy - baseR * 0.9, "#c9a8ff", true);
+        mapLabel(ctx, "日球層頂", cx + baseR * 0.47, cy - baseR * 0.47, "#7ee8a2");
+        mapLabel(ctx, "古柏帶", cx - baseR * 0.37, cy + baseR * 0.4, "#7ab8ff");
+        mapLabel(ctx, "航海家1號方向・約 0.0025 光年", cx - baseR * 0.55, cy + baseR * 0.78, "#93a4c8");
+        hits.push({ id: "center", x: cx, y: cy, r: 38 });
+        const oortP = px(anchorUnit(layer, "oort"));
+        hits.push({ id: "oort", x: oortP.x, y: oortP.y, r: 44 });
+        const kuiperP = px(anchorUnit(layer, "kuiper"));
+        hits.push({ id: "kuiper", x: kuiperP.x, y: kuiperP.y, r: 40 });
+        sceneHit("日球層頂", cx + baseR * 0.47, cy - baseR * 0.47);
+      } else if (layer === 4) {
+        const distLabel: Record<string, string> = {
+          "比鄰星": "比鄰星 4.24 光年", "半人馬座 α": "半人馬座 α 4.37 光年",
+          "巴納德星": "巴納德星 6 光年", "天狼星": "天狼星 8.6 光年", "織女星": "織女星 25 光年",
+        };
+        const prox = L.bodies.find((b) => b.name === "比鄰星");
+        if (prox) {
+          const pp = bodyPos(prox);
+          ctx.save();
+          ctx.setLineDash([3, 6]);
+          ctx.strokeStyle = "rgba(255,197,61,0.5)";
+          ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(pp.x, pp.y); ctx.stroke();
+          ctx.restore();
+        }
+        pixelCircle(ctx, cx, cy, 9, "#ffb03d");
+        mapLabel(ctx, "太陽（我們）", cx, cy + 28, "#ffc53d", true);
+        hits.push({ id: "center", x: cx, y: cy, r: 38 });
+        for (const b of L.bodies) {
+          const bp = bodyPos(b);
+          ctx.strokeStyle = b.color;
+          ctx.globalAlpha = 0.5;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(bp.x - b.size * 2.2, bp.y); ctx.lineTo(bp.x + b.size * 2.2, bp.y);
+          ctx.moveTo(bp.x, bp.y - b.size * 2.2); ctx.lineTo(bp.x, bp.y + b.size * 2.2);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+          pixelCircle(ctx, bp.x, bp.y, b.size, b.color);
+          mapLabel(ctx, distLabel[b.name] ?? b.name, bp.x, bp.y - b.size - 12, b.name === "比鄰星" ? "#ffb59a" : "#dbe6ff", b.name === "比鄰星");
+          if (b.name === "比鄰星") hits.push({ id: "proxima", x: bp.x, y: bp.y, r: 42 });
+          else sceneHit(b.name, bp.x, bp.y);
+        }
+      } else if (layer === 5) {
+        drawSpiralGalaxy(ctx, cx, cy, baseR * 1.04, 2024, 0.72);
+        // Sagittarius A*: black hole + accretion disk at the galactic core.
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(1, 0.36);
+        ctx.beginPath();
+        ctx.strokeStyle = "rgba(255,150,60,0.95)";
+        ctx.lineWidth = 5;
+        ctx.arc(0, 0, 20, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+        ctx.fillStyle = "#000";
+        ctx.fillRect(cx - 6, cy - 6, 12, 12);
+        ctx.strokeStyle = "#ff6b6b";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(cx - 10, cy - 10, 20, 20);
+        mapLabel(ctx, "銀心・人馬座 A* 黑洞", cx, cy - 30, "#ff9a9a", true);
+        hits.push({ id: "galactic", x: cx, y: cy, r: 44 });
+        for (const b of L.bodies) {
+          const bp = bodyPos(b);
+          if (b.name === "太陽（獵戶臂）") {
+            ctx.fillStyle = "#ffc53d";
+            ctx.fillRect(bp.x - 4, bp.y - 4, 8, 8);
+            ctx.strokeStyle = "#ffc53d";
+            ctx.lineWidth = 2;
+            ctx.strokeRect(bp.x - 11, bp.y - 11, 22, 22);
+            mapLabel(ctx, "太陽・獵戶臂（我們）", bp.x - 62, bp.y + 34, "#ffc53d", true);
+          } else {
+            mapLabel(ctx, b.name, bp.x, bp.y, b.color);
+          }
+          sceneHit(b.name, bp.x, bp.y);
+        }
+        mapLabel(ctx, "銀河系直徑約 10 萬光年", cx, cy + baseR * 0.86, "#9db4d6");
+      } else if (layer === 6) {
+        // Milky Way (center, us) + Andromeda / Triangulum spirals + Magellanic Clouds.
+        drawSpiralGalaxy(ctx, cx, cy, baseR * 0.22, 300, 0.55);
+        mapLabel(ctx, "銀河系（我們）", cx - baseR * 0.3, cy + baseR * 0.2, "#ffc53d", true);
+        sceneHit("銀河系（我們）", cx, cy, 52);
+        for (const b of L.bodies) {
+          const bp = bodyPos(b);
+          if (b.name === "仙女座星系" || b.name === "三角座星系") {
+            drawSpiralGalaxy(ctx, bp.x, bp.y, baseR * (b.name === "仙女座星系" ? 0.26 : 0.16), b.name === "仙女座星系" ? 313 : 326, 0.5, "rgba(255,210,235,0.8)");
+          } else {
+            drawCluster(ctx, bp.x, bp.y, baseR * 0.13, b.color, b.name === "大麥哲倫雲" ? 339 : 352, 130);
+          }
+          mapLabel(ctx, b.name === "仙女座星系" ? "仙女座星系 約250萬光年" : b.name, bp.x, bp.y - baseR * 0.2, "#dbe6ff", b.name === "仙女座星系");
+          sceneHit(b.name, bp.x, bp.y, 48);
+        }
+        const andro = L.bodies.find((b) => b.name === "仙女座星系");
+        if (andro) {
+          const ap = bodyPos(andro);
+          ctx.save();
+          ctx.setLineDash([3, 6]);
+          ctx.strokeStyle = "rgba(255,197,61,0.45)";
+          ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(ap.x, ap.y); ctx.stroke();
+          ctx.restore();
+        }
+        mapLabel(ctx, "本星系群・約 80 個星系", cx, cy + baseR * 0.95, "#9db4d6");
+      } else if (layer === 7) {
+        ctx.save();
+        ctx.setLineDash([5, 7]);
+        ctx.strokeStyle = "rgba(183,140,255,0.45)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, baseR * 1.06, baseR * 0.86, -0.3, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+        drawCluster(ctx, cx, cy, baseR * 0.16, "#ffc53d", 500, 200);
+        mapLabel(ctx, "本星系群（我們）", cx, cy - baseR * 0.2, "#ffc53d", true);
+        sceneHit("本星系群（我們）", cx, cy, 48);
+        for (const b of L.bodies) {
+          const bp = bodyPos(b);
+          drawCluster(ctx, bp.x, bp.y, baseR * (b.name === "巨引源" ? 0.2 : 0.26), b.color, 500 + Math.round(b.frac * 100), 190);
+          if (b.name === "巨引源") {
+            ctx.strokeStyle = "#ff6b6b";
+            ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.arc(bp.x, bp.y, 12, 0, Math.PI * 2); ctx.stroke();
+          }
+          mapLabel(ctx, b.name, bp.x, bp.y - baseR * 0.24, "#dbe6ff", b.name === "室女座星系團");
+          sceneHit(b.name, bp.x, bp.y, 48);
+        }
+        mapLabel(ctx, "拉尼亞凱亞超星系團・約 5 億光年", cx, cy + baseR * 0.95, "#c9a8ff", true);
+      } else {
+        // Observable universe: cosmic web inside the particle horizon.
+        const R = baseR * 1.0;
+        const grad = ctx.createRadialGradient(cx, cy, R * 0.1, cx, cy, R);
+        grad.addColorStop(0, "rgba(20,34,66,0.95)");
+        grad.addColorStop(0.85, "rgba(46,26,66,0.9)");
+        grad.addColorStop(1, "rgba(120,60,40,0.9)");
+        ctx.fillStyle = grad;
+        ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill();
+        const rnd = seededRand(930);
+        ctx.strokeStyle = "rgba(150,190,255,0.3)";
+        ctx.lineWidth = 1.5;
+        for (let i = 0; i < 30; i++) {
+          const a1 = rnd() * Math.PI * 2;
+          const r1 = Math.sqrt(rnd()) * R * 0.9;
+          const a2 = a1 + (rnd() - 0.5) * 0.9;
+          const r2 = Math.min(R * 0.95, Math.max(0, r1 + (rnd() - 0.5) * R * 0.4));
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(a1) * r1, cy + Math.sin(a1) * r1);
+          ctx.lineTo(cx + Math.cos(a2) * r2, cy + Math.sin(a2) * r2);
+          ctx.stroke();
+        }
+        for (let i = 0; i < 700; i++) {
+          const ang = rnd() * Math.PI * 2;
+          const rad = Math.sqrt(rnd()) * R * 0.96;
+          ctx.fillStyle = rnd() < 0.15 ? "rgba(255,217,160,0.95)" : "rgba(210,228,255,0.8)";
+          ctx.fillRect(cx + Math.cos(ang) * rad, cy + Math.sin(ang) * rad, 2.2, 2.2);
+        }
+        ctx.save();
+        ctx.setLineDash([8, 6]);
+        ctx.strokeStyle = "#ff9a3d";
+        ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
+        ctx.restore();
+        mapLabel(ctx, "粒子視界・宇宙微波背景（邊界外未知）", cx, cy - R + 34, "#ff9a3d", true);
+        for (const b of L.bodies) {
+          const bp = bodyPos(b);
+          if (b.name === "拉尼亞凱亞") {
+            drawCluster(ctx, bp.x, bp.y, baseR * 0.14, b.color, 777, 140);
+            mapLabel(ctx, "拉尼亞凱亞", bp.x + baseR * 0.18, bp.y - baseR * 0.18, "#ffd28f");
+            sceneHit(b.name, bp.x, bp.y, 46);
+          } else {
+            sceneHit(b.name, bp.x, bp.y, 46);
+          }
+        }
+        ctx.fillStyle = "#ffc53d";
+        ctx.fillRect(cx - 4, cy - 4, 8, 8);
+        ctx.strokeStyle = "#ffc53d";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(cx - 11, cy - 11, 22, 22);
+        hits.push({ id: "center", x: cx, y: cy, r: 42 });
+        mapLabel(ctx, "可觀測宇宙直徑約 930 億光年", cx, cy + R + 20, "#9db4d6");
+      }
+    }
     // Earth marker on layers where Earth is not already a body/center, so
     // the rocket's home is always labeled (never confused with the Sun).
-    const earthIsDrawn = layer === 0 || L.bodies.some((b) => b.name === "地球");
+    const earthIsDrawn = layer === 0 || layer >= 3 || L.bodies.some((b) => b.name === "地球");
     if (!earthIsDrawn) {
       const e = px(anchorUnit(layer, "earth"));
       pixelCircle(ctx, e.x, e.y, 5, "#4da3ff");
@@ -1013,8 +1338,11 @@ function UniverseMap(props: {
       ctx.lineTo(b.x - Math.cos(ang + 0.42) * 13, b.y - Math.sin(ang + 0.42) * 13);
       ctx.closePath();
       ctx.fill();
-      // destination marker + label (silhouette until explored)
+      // destination marker + label (silhouette until explored); at
+      // galaxy scales the leg collapses to the rocket point, so the
+      // marker/label would only collide with the rocket labels.
       const dest = destOf(state.leg.toId);
+      if (layer < 6) {
       const destExplored = isExplored(state.leg.toId, dest?.name);
       if (destExplored) {
         pixelCircle(ctx, b.x, b.y, 6, dest?.color ?? "#ffd23c");
@@ -1030,6 +1358,7 @@ function UniverseMap(props: {
       ctx.fillStyle = "#ffe9a8";
       ctx.font = "bold 11px 'Noto Sans TC', sans-serif";
       ctx.fillText(`${dest?.name ?? ""}${destExplored ? "" : "・尚未探險"}`, b.x, b.y - 16);
+      }
       hits.push({ id: state.leg.toId, x: b.x, y: b.y, r: 36 });
     }
     // selected destination ring
@@ -1156,12 +1485,26 @@ function UniverseMap(props: {
       ctx.fillText(predLabel, lx, ly);
       ctx.restore();
     }
+    if (layer >= 3) {
+      // At galaxy scales the whole leg collapses to a point: ring the
+      // rocket and name where "we" are in this layer.
+      ctx.save();
+      ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = "rgba(242,201,76,0.9)";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(rx, ry, 34, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+      const where = ["", "", "", "太陽系在這", "太陽附近", "太陽系・獵戶臂", "銀河系內", "本星系群內", "我們的位置"][layer] ?? "";
+      if (where) mapLabel(ctx, `◎ ${where}`, rx, ry + 48, "#ffe9a8", true);
+    }
     drawRocket(ctx, rx, ry, 2.8, state.phase === "traveling");
     const rocketLabel =
       state.phase === "prelaunch"
         ? "🚀 火箭・台北待命"
         : state.leg
-          ? "🚀 火箭"
+          ? layer >= 3
+            ? `🚀 ${(destOf(state.leg.fromId)?.name ?? "").split("（")[0]} → ${(destOf(state.leg.toId)?.name ?? "").split("（")[0]}`
+            : "🚀 火箭"
           : state.currentId === "earth"
             ? "🚀 火箭・地球軌道"
             : `🚀 火箭・停靠${destOf(state.currentId)?.name ?? ""}`;
@@ -1390,10 +1733,23 @@ function UniverseMap(props: {
         ],
       };
     }
+    if (key.startsWith("scene:")) {
+      const name = key.slice("scene:".length);
+      const lines = SCENE_INFO[name];
+      if (!lines) return null;
+      return {
+        title: `🌌 ${name}`,
+        lines: [...lines, `第 ${layer + 1}/9 層・${L.name}（${L.scale}，對數尺度、非等比例）。再點一次關閉。`],
+      };
+    }
     if (key === "center") {
       return {
         title: `◎ ${L.center}`,
-        lines: [`第 ${layer + 1}/9 層・${L.name}，尺度 ${L.scale}。`, "拖曳平移、雙指或滾輪縮放可換層看更大／更小範圍。"],
+        lines: [
+          `第 ${layer + 1}/9 層・${L.name}，尺度 ${L.scale}（對數尺度、非等比例，比例尺 ${L.ruler}）。`,
+          L.desc,
+          "拖曳平移、雙指或滾輪縮放可換層看更大／更小範圍；下方層級按鈕可直接跳到銀河系／本星系群／可觀測宇宙。",
+        ],
       };
     }
     // Destination / catalog planet / explored custom body.
@@ -1765,7 +2121,7 @@ function UniverseMap(props: {
         <div className="pointer-events-none absolute left-2 top-2 max-w-[calc(100%-16px)] rounded bg-black/60 px-2 py-1 text-xs">
           <span className="pixel-font font-bold text-[var(--gold)]">第 {layer + 1}/9 層・{L.name}</span>
           <span className="ml-2 text-[var(--dim)]">
-            尺度 {L.scale}・<span className="font-bold text-[var(--accent)]">綠線＝目標航線</span>
+            尺度 {L.scale}・對數尺度非等比例・<span className="font-bold text-[var(--accent)]">綠線＝目標航線</span>
             {showPath ? "・偏航紀錄＋預測方向顯示中" : "・點火箭看偏航／預測，點 icon 看資訊"}
           </span>
         </div>
@@ -1841,6 +2197,25 @@ function UniverseMap(props: {
         >
           跟隨火箭：{follow ? "開" : "關"}
         </button>
+        {layer < 5 ? (
+          <button
+            type="button"
+            aria-label="拉遠地圖看銀河系星系層級"
+            className="block-btn bg-[#3b2a6b] px-3 py-1.5 text-sm text-[#e8dcff]"
+            onClick={() => { setLayer(5); setView({ scale: 1, ox: 0, oy: 0 }); }}
+          >
+            🌌 拉遠看銀河系
+          </button>
+        ) : (
+          <button
+            type="button"
+            aria-label="回到火箭所在的太陽系層級"
+            className="block-btn bg-[#3b2a6b] px-3 py-1.5 text-sm text-[#e8dcff]"
+            onClick={locateRocket}
+          >
+            ◎ 回到火箭層級
+          </button>
+        )}
         <button
           type="button"
           aria-pressed={showPath}
@@ -1861,7 +2236,7 @@ function UniverseMap(props: {
       <div className="mt-2 flex items-center gap-2">
         <button
           type="button"
-          aria-label="縮小地圖（看更大範圍）"
+          aria-label="拉遠地圖看更大範圍（往星系層級）"
           className="block-btn bg-[var(--surface2)] px-3 py-1 text-lg"
           onClick={() => {
             if (layer < LAYERS.length - 1) setLayer(layer + 1);
@@ -1876,7 +2251,7 @@ function UniverseMap(props: {
           max={LAYERS.length - 1}
           step={1}
           value={layer}
-          aria-label="宇宙縮放層級"
+          aria-label="宇宙縮放層級（地球月球到可觀測宇宙）"
           className="min-w-0 flex-1 accent-[var(--accent)]"
           onChange={(e) => {
             setLayer(Number(e.target.value));
@@ -1885,7 +2260,7 @@ function UniverseMap(props: {
         />
         <button
           type="button"
-          aria-label="放大地圖（看更小範圍）"
+          aria-label="拉近地圖看更小範圍（往太陽系層級）"
           className="block-btn bg-[var(--surface2)] px-3 py-1 text-lg"
           onClick={() => {
             if (layer > 0) setLayer(layer - 1);
@@ -1895,22 +2270,27 @@ function UniverseMap(props: {
           ＋
         </button>
       </div>
-      <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-[var(--dim)]">
+      <div className="explored-scroll mt-2 flex gap-1.5 overflow-x-auto pb-1" role="group" aria-label="地圖尺度層級（左右滑動選層）">
         {LAYERS.map((l, i) => (
           <button
             key={l.name}
             type="button"
-            aria-label={`切換到${l.name}層`}
-            className={i === layer ? "font-bold text-[var(--gold)] underline" : "hover:text-[var(--text)]"}
+            aria-label={`切換到第${i + 1}層${l.name}（${l.scale}）`}
+            aria-pressed={i === layer}
+            className={`block-btn shrink-0 whitespace-nowrap px-2.5 py-1.5 text-xs ${i === layer ? "bg-[var(--gold)] font-bold text-black" : i >= 5 ? "bg-[#3b2a6b] text-[#e8dcff]" : "bg-[var(--surface2)]"}`}
             onClick={() => {
               setLayer(i);
               setView({ scale: 1, ox: 0, oy: 0 });
             }}
           >
-            {l.name}
+            {i + 1}・{l.short}
           </button>
         ))}
       </div>
+      <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
+        <span className="font-bold text-[var(--gold)]">第 {layer + 1}/9 層・{L.name}</span>
+        （{L.scale}・對數尺度、非等比例・比例尺 {L.ruler}）：{L.desc}
+      </p>
       {planetStrip}
     </div>
   );
