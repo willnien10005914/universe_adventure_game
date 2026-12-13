@@ -10,7 +10,9 @@
 // only appear during a real attack event. The lower half is one integrated
 // tech control panel: mode toggle (navigation deviation / weapon aiming),
 // a joystick whose job follows the mode, a big fire button, a slider to
-// switch weapon type (laser / missile / ki wave), beam colors and fuel.
+// switch weapon type (laser / missile / ki wave) and fuel. Beam color is
+// NOT player-selected: it is assigned dynamically per weapon and advances
+// with weapon-related research (see BEAM_BY_WEAPON_STAGE), ending rainbow.
 // Firing and steering stay server-validated (fireLaser / steerShip);
 // spectator mode can look but cannot operate anything.
 
@@ -19,6 +21,10 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import { friendlyError } from "./errorText";
 import { HeroIcon } from "./gamePanels";
+import {
+  CrewAvatar, CrewProfileCard, crewDisplayName, crewNickname, crewTagName,
+  findCrewByAnyName, type CrewMember,
+} from "./crewProfiles";
 
 type Data = ApiResponse<typeof api, "getState">;
 type State = Data["state"];
@@ -55,6 +61,44 @@ type Mode = "nav" | "weapon";
 type WeaponId = "laser" | "missile" | "ki";
 const WEAPON_ORDER: WeaponId[] = ["laser", "missile", "ki"];
 const WEAPON_ICON: Record<WeaponId, string> = { laser: "🔫", missile: "🚀", ki: "🔵" };
+
+// Dynamic beam colors: assigned per selected weapon, recolored as new
+// weapon-related research lands — no color picker. Each weapon keeps its
+// own hue path so switching weapons visibly changes the beam, and every
+// path ends at rainbow at the highest research stage.
+//   laser:   blue -> purple -> gold -> rainbow
+//   missile: red (tail flame) -> gold -> purple -> rainbow
+//   ki wave: gold -> red -> blue -> rainbow
+const BEAM_BY_WEAPON_STAGE: Record<WeaponId, string[]> = {
+  laser: ["blue", "purple", "gold", "rainbow"],
+  missile: ["red", "gold", "purple", "rainbow"],
+  ki: ["gold", "red", "blue", "rainbow"],
+};
+const BEAM_ADJECTIVE: Record<string, string> = {
+  blue: "藍色", red: "紅色", gold: "金色",
+  purple: "紫色", green: "綠色", rainbow: "七彩",
+};
+const BEAM_NOUN: Record<WeaponId, string> = {
+  laser: "雷射光束", missile: "飛彈尾焰", ki: "氣功波",
+};
+const BEAM_STAGE_LABEL = ["初階", "進階", "高階", "最高階"];
+
+/** Weapon research stage 0-3 from the researched tech list. */
+function weaponResearchStage(tech: string[]): { stage: number; nextHint: string } {
+  const has = (id: string) => tech.includes(id);
+  if (has("warpEngine") || has("antimatterEngine")) {
+    return { stage: 3, nextHint: "已達最高階，七彩光束" };
+  }
+  const weaponTechs = ["laser", "missileSys", "shield", "armor", "solarArray"]
+    .filter(has).length;
+  if (has("fusionEngine") || weaponTechs >= 4) {
+    return { stage: 2, nextHint: "研發反物質／曲速引擎後變七彩" };
+  }
+  if (has("missileSys") || has("shield") || has("solarArray")) {
+    return { stage: 1, nextHint: "再研發武器／防禦科技或核融合引擎後換色" };
+  }
+  return { stage: 0, nextHint: "研發飛彈發射系統／防護罩／太陽能陣列後換色" };
+}
 
 /** Synthesized charge -> beam -> explosion sound (no audio files). */
 function playBeamSound(weapon: string, muted: boolean) {
@@ -138,29 +182,31 @@ const CREW_TASKS = [
   "校準感測器", "望著窗外星空", "和隊友討論航線", "維護武器系統",
 ];
 
-/** Small pixel crew figure standing at a console, arms working. */
-function CrewFigure({ color, working }: { color: string; working: boolean }) {
+/** Small pixel star-crew figure at a console: avatar head + outfit body,
+ *  arms working. */
+function CrewFigure({ crew, working }: { crew: CrewMember; working: boolean }) {
+  const color = crew.avatar?.outfit ?? "#3f7fbf";
+  const skin = crew.avatar?.skin ?? "#f0c297";
   return (
-    <svg width="34" height="46" viewBox="0 0 34 46" shapeRendering="crispEdges" className="pixelated" aria-hidden>
-      <rect x="11" y="2" width="12" height="12" fill="#f0c297" />
-      <rect x="11" y="2" width="12" height="4" fill="#2b2b33" />
-      <rect x="14" y="8" width="2.5" height="2.5" fill="#15151d" />
-      <rect x="19" y="8" width="2.5" height="2.5" fill="#15151d" />
-      <rect x="8" y="14" width="18" height="16" fill={color} />
-      <rect x="14" y="17" width="6" height="4" fill="#e8eefc" opacity="0.85" />
-      <g className={working ? "console-arm" : undefined} style={{ transformOrigin: "8px 16px" }}>
-        <rect x="2" y="15" width="6" height="13" fill={color} />
-        <rect x="2" y="27" width="6" height="4" fill="#f0c297" />
-      </g>
-      <g className={working ? "console-arm console-arm-alt" : undefined} style={{ transformOrigin: "26px 16px" }}>
-        <rect x="26" y="15" width="6" height="13" fill={color} />
-        <rect x="26" y="27" width="6" height="4" fill="#f0c297" />
-      </g>
-      <rect x="9" y="30" width="7" height="14" fill="#232c4d" />
-      <rect x="18" y="30" width="7" height="14" fill="#232c4d" />
-      <rect x="8" y="43" width="9" height="3" fill="#15151d" />
-      <rect x="17" y="43" width="9" height="3" fill="#15151d" />
-    </svg>
+    <span className="relative block" aria-hidden>
+      <CrewAvatar crew={crew} size={34} />
+      <svg width="34" height="24" viewBox="0 0 34 24" shapeRendering="crispEdges" className="pixelated -mt-1 block" aria-hidden>
+        <rect x="8" y="0" width="18" height="13" fill={color} />
+        <rect x="14" y="3" width="6" height="4" fill={crew.avatar?.accent ?? "#e8eefc"} opacity="0.9" />
+        <g className={working ? "console-arm" : undefined} style={{ transformOrigin: "8px 2px" }}>
+          <rect x="2" y="1" width="6" height="11" fill={color} />
+          <rect x="2" y="11" width="6" height="4" fill={skin} />
+        </g>
+        <g className={working ? "console-arm console-arm-alt" : undefined} style={{ transformOrigin: "26px 2px" }}>
+          <rect x="26" y="1" width="6" height="11" fill={color} />
+          <rect x="26" y="11" width="6" height="4" fill={skin} />
+        </g>
+        <rect x="9" y="13" width="7" height="9" fill="#232c4d" />
+        <rect x="18" y="13" width="7" height="9" fill="#232c4d" />
+        <rect x="8" y="21" width="9" height="3" fill="#15151d" />
+        <rect x="17" y="21" width="9" height="3" fill="#15151d" />
+      </svg>
+    </span>
   );
 }
 
@@ -220,7 +266,15 @@ export function CockpitScreen(props: {
   const weaponLocked = weaponId !== "missile" && !hasLaser;
   const weaponReady =
     weaponId === "missile" ? missiles >= 1 : hasLaser && power >= weapon.ammoCost;
-  const beamColor = catalog.beamColors.find((c) => c.id === state.beamColor) ?? catalog.beamColors[0]!;
+  // Beam color follows the selected weapon + research stage; the legacy
+  // saved state.beamColor is ignored (kept only for save compatibility).
+  const beamStage = weaponResearchStage(state.tech);
+  const beamColorIdFor = (id: WeaponId) =>
+    BEAM_BY_WEAPON_STAGE[id][beamStage.stage] ?? "blue";
+  const beamColor =
+    catalog.beamColors.find((c) => c.id === beamColorIdFor(weaponId)) ??
+    catalog.beamColors[0]!;
+  const beamColorName = `${BEAM_ADJECTIVE[beamColor.id] ?? ""}${BEAM_NOUN[weaponId]}`;
   const [beamFx, setBeamFx] = useState<BeamFx | null>(null);
   const [muted, setMuted] = useState(() => {
     try { return localStorage.getItem("cockpit-muted") === "1"; } catch { return false; }
@@ -279,16 +333,6 @@ export function CockpitScreen(props: {
     onError: (e) => props.onNotice(friendlyError(e)),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["mission"] }),
   });
-  const colorMut = useMutation({
-    mutationFn: async (colorId: string) => await api.setBeamColor({ colorId }),
-    onSuccess: (r) => {
-      props.onNotice(r.message);
-      queryClient.invalidateQueries({ queryKey: ["mission"] });
-    },
-    onError: (e) => props.onNotice(friendlyError(e)),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ["mission"] }),
-  });
-
   // ---- navigation facts for the HUD + window scene ----
   const destOf = (id: string) =>
     catalog.destinations.find((d) => d.id === id) ?? catalog.destinations[0]!;
@@ -366,19 +410,25 @@ export function CockpitScreen(props: {
 
   // ---- people on the bridge: alive crew + heroes currently aboard ----
   type Person = {
-    key: string; name: string; role: string; detail: string;
-    hero?: Catalog["heroes"][number]; color: string; task: string;
+    key: string; name: string; shortName: string; starName?: string;
+    role: string; detail: string;
+    hero?: Catalog["heroes"][number]; crew?: CrewMember; color: string; task: string;
   };
   const people: Person[] = useMemo(() => {
     const list: Person[] = state.crew
       .filter((c) => c.alive !== false)
       .map((c, i) => ({
-        key: `crew-${c.name}`,
-        name: c.name,
+        key: `crew-${c.starId ?? c.name}`,
+        // Nickname primary (log-consistent); tag adds the star short
+        // name beside it, the profile card shows the full star name.
+        name: crewNickname(c),
+        shortName: crewTagName(c),
+        starName: c.starName,
         role: c.role,
-        color: ROLE_COLORS[c.role] ?? "#8fd8e8",
+        crew: c,
+        color: c.avatar?.outfit ?? ROLE_COLORS[c.role] ?? "#8fd8e8",
         task: CREW_TASKS[(Math.floor(nowMs / 900000) + i * 3) % CREW_TASKS.length] ?? "監看航向",
-        detail: `健康 ${Math.round(c.health)}・心情 ${Math.round(c.morale)}`,
+        detail: `${c.age ?? ""} 歲・健康 ${Math.round(c.health)}・心情 ${Math.round(c.morale)}`,
       }));
     state.temporaryCrew.forEach((h, i) => {
       const hero = catalog.heroes.find((x) => x.id === h.heroId);
@@ -387,6 +437,7 @@ export function CockpitScreen(props: {
       list.push({
         key: `hero-${h.heroId}`,
         name: hero.name,
+        shortName: hero.name,
         role: `${hero.title}・臨時船員`,
         color: hero.color,
         hero,
@@ -861,14 +912,14 @@ export function CockpitScreen(props: {
         <div className="absolute inset-x-[3%] bottom-0 flex items-end justify-center gap-1 sm:gap-3">
           {people.map((p, i) => (
             <div key={p.key} className="relative flex min-w-0 flex-col items-center">
-              {osShown && osShown.crewName === p.name && (
+              {osShown && (findCrewByAnyName(state, osShown.crewName)?.name ?? osShown.crewName) === p.name && (
                 <div className="absolute bottom-full left-1/2 z-10 mb-1 w-28 -translate-x-1/2 rounded-lg border-2 border-black bg-white px-2 py-1 text-[11px] font-bold leading-snug text-black shadow" role="status">
                   💭 {osShown.text.length > 24 ? `${osShown.text.slice(0, 24)}…` : osShown.text}
                 </div>
               )}
               <button
                 type="button"
-                aria-label={`查看${p.hero ? "英雄" : "船員"}${p.name}（${p.role}），目前${p.task}`}
+                aria-label={`查看${p.hero ? "英雄" : "船員"}${p.crew ? crewDisplayName(p.crew) : p.name}（${p.role}），目前${p.task}`}
                 aria-pressed={selectedPerson === p.key}
                 className={`flex flex-col items-center rounded-t px-0.5 pt-0.5 ${selectedPerson === p.key ? "bg-[rgba(242,201,76,0.35)]" : ""}`}
                 onClick={(e) => {
@@ -878,10 +929,10 @@ export function CockpitScreen(props: {
                 onPointerDown={(e) => e.stopPropagation()}
               >
                 <span className="bob block" style={{ animationDelay: `${i * 0.35}s` }}>
-                  {p.hero ? <HeroIcon hero={p.hero} size={36} /> : <CrewFigure color={p.color} working={i % 2 === 0} />}
+                  {p.hero ? <HeroIcon hero={p.hero} size={36} /> : p.crew ? <CrewFigure crew={p.crew} working={i % 2 === 0} /> : null}
                 </span>
-                <span className="max-w-16 truncate rounded bg-black/60 px-1 text-[10px] font-bold text-white">
-                  {p.hero ? "🦸" : ""}{p.name}
+                <span className="max-w-16 truncate rounded bg-black/60 px-0.5 text-[9px] font-bold text-white sm:px-1 sm:text-[10px]">
+                  {p.hero ? "🦸" : ""}{p.shortName}
                 </span>
               </button>
               {/* console desk in front of each person */}
@@ -898,12 +949,23 @@ export function CockpitScreen(props: {
 
       {/* selected person detail */}
       {selected && (
-        <p className="mt-2 rounded border-2 border-[var(--gold)] bg-[var(--surface2)] px-3 py-2 text-sm" role="status">
-          <strong>{selected.hero ? "🦸 " : ""}{selected.name}</strong>・{selected.role}・正在{selected.task}・{selected.detail}
-          <button type="button" className="ml-2 font-bold text-[var(--accent)] underline" onClick={() => setSelectedPerson(null)}>
-            關閉
-          </button>
-        </p>
+        <div className="mt-2" role="status">
+          {selected.crew ? (
+            <CrewProfileCard
+              crew={selected.crew}
+              catalog={catalog}
+              activity={selected.task}
+              onClose={() => setSelectedPerson(null)}
+            />
+          ) : (
+            <p className="rounded border-2 border-[var(--gold)] bg-[var(--surface2)] px-3 py-2 text-sm">
+              <strong>{selected.hero ? "🦸 " : ""}{selected.name}</strong>・{selected.role}・正在{selected.task}・{selected.detail}
+              <button type="button" className="ml-2 font-bold text-[var(--accent)] underline" onClick={() => setSelectedPerson(null)}>
+                關閉
+              </button>
+            </p>
+          )}
+        </div>
       )}
 
       {/* ============ lower: integrated tech control panel ============ */}
@@ -1065,16 +1127,25 @@ export function CockpitScreen(props: {
                       if (!w) return null;
                       const locked = id !== "missile" && !hasLaser;
                       const empty = !locked && (id === "missile" ? missiles < 1 : power < w.ammoCost);
+                      const wColor = catalog.beamColors.find((c) => c.id === beamColorIdFor(id));
+                      const wColorName = `${BEAM_ADJECTIVE[beamColorIdFor(id)] ?? ""}${BEAM_NOUN[id]}`;
                       return (
                         <button
                           key={id}
                           type="button"
                           aria-pressed={weaponId === id}
-                          aria-label={`選擇武器${w.name}${locked ? "（尚未研發）" : empty ? "（彈藥不足）" : ""}`}
+                          aria-label={`選擇武器${w.name}，光束為${wColorName}${locked ? "（尚未研發）" : empty ? "（彈藥不足）" : ""}`}
                           className={`rounded px-1 py-1 text-xs font-bold ${weaponId === id ? "bg-[var(--red)] text-white" : "text-[var(--dim)]"} ${locked || empty ? "opacity-60" : ""}`}
                           onClick={() => setWeaponId(id)}
                         >
                           {WEAPON_ICON[id]} {w.name}{locked ? "🔒" : ""}
+                          {wColor && (
+                            <span
+                              aria-hidden
+                              className={`mx-auto mt-0.5 block h-2 w-8 rounded-full border border-black ${wColor.id === "rainbow" ? "rainbow-hue" : ""}`}
+                              style={{ background: `linear-gradient(90deg, ${wColor.edge}, ${wColor.mid}, ${wColor.core}, ${wColor.mid}, ${wColor.edge})` }}
+                            />
+                          )}
                           <span className="block text-[10px] font-normal">
                             {id === "missile" ? `${missiles} 枚` : `-${w.ammoCost} 電`}
                           </span>
@@ -1127,23 +1198,23 @@ export function CockpitScreen(props: {
           </div>
         </div>
 
-        {/* beam color + sound/shake + defense, compact row */}
-        <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-[var(--border)] pt-2" role="group" aria-label="武器光束顏色與效果">
-          <span className="text-xs font-bold">光束：</span>
-          {catalog.beamColors.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              disabled={readOnly || colorMut.isPending}
-              aria-label={`光束顏色${c.name}`}
-              aria-pressed={beamColor.id === c.id}
-              className={`block-btn flex items-center gap-1 px-2 py-1 text-xs ${beamColor.id === c.id ? "bg-[var(--gold)] text-black" : "bg-[var(--surface2)]"}`}
-              onClick={() => colorMut.mutate(c.id)}
-            >
-              <span aria-hidden className={`inline-block h-3.5 w-6 rounded-full border border-black ${c.id === "rainbow" ? "rainbow-hue" : ""}`} style={{ background: `linear-gradient(90deg, ${c.edge}, ${c.mid}, ${c.core}, ${c.mid}, ${c.edge})` }} />
-              {c.name}
-            </button>
-          ))}
+        {/* current weapon's auto beam color + sound/shake + defense */}
+        <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-[var(--border)] pt-2" role="group" aria-label="目前武器光束與效果">
+          <span
+            className="flex items-center gap-1.5 text-xs font-bold"
+            role="status"
+            aria-label={`目前武器${weapon.name}，光束顏色${beamColorName}，研發${BEAM_STAGE_LABEL[beamStage.stage]}，依武器與研發自動換色`}
+          >
+            <span
+              aria-hidden
+              className={`inline-block h-3.5 w-8 rounded-full border border-black ${beamColor.id === "rainbow" ? "rainbow-hue" : ""}`}
+              style={{ background: `linear-gradient(90deg, ${beamColor.edge}, ${beamColor.mid}, ${beamColor.core}, ${beamColor.mid}, ${beamColor.edge})` }}
+            />
+            {weapon.name}・{beamColorName}
+            <span className="font-normal text-[var(--dim)]">
+              （{BEAM_STAGE_LABEL[beamStage.stage]}・{beamStage.nextHint}）
+            </span>
+          </span>
           <button
             type="button"
             aria-pressed={!muted}

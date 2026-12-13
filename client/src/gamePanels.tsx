@@ -14,6 +14,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import { friendlyError } from "./errorText";
+import { crewSkillEffects } from "./crewProfiles";
 
 type Data = ApiResponse<typeof api, "getState">;
 type State = Data["state"];
@@ -180,16 +181,21 @@ export function HeroIcon({ hero, size = 40 }: { hero: Hero; size?: number }) {
   );
 }
 
-/** Active hero ability factors, mirroring the server's heroEffects caps. */
-export function heroFactors(state: State) {
+/** Active hero + star-crew skill factors, mirroring server caps. */
+export function heroFactors(state: State, catalog?: Catalog) {
   const has = (id: string) => state.temporaryCrew.some((h) => h.heroId === id);
+  const crew = catalog ? crewSkillEffects(state, catalog) : null;
   return {
-    speedFactor: has("ironman") ? 1.25 : 1,
-    plantFactor: Math.min(2.2, (has("strange") ? 2 : 1) * (has("witch") ? 1.8 : 1)),
-    moraleBonus: Math.min(25, (has("captain") ? 15 : 0) + (has("spiderman") ? 12 : 0) + (has("witch") ? 5 : 0)),
-    explorationBonus: Math.min(0.5, (has("hulk") ? 0.2 : 0) + (has("hawkeye") ? 0.3 : 0)),
-    answerDiscount: has("widow") ? 0.5 : 0,
-    researchDiscount: has("panther") ? 0.25 : 0,
+    speedFactor: (has("ironman") ? 1.25 : 1) * (crew?.navigationSpeed ?? 1),
+    plantFactor: Math.min(2.2, (has("strange") ? 2 : 1) * (has("witch") ? 1.8 : 1)) *
+      (1 + (crew?.botanyGrowth ?? 0)),
+    moraleBonus: Math.min(25, (has("captain") ? 15 : 0) + (has("spiderman") ? 12 : 0) + (has("witch") ? 5 : 0)) +
+      (crew ? crew.leadershipMorale + crew.performanceMorale : 0),
+    explorationBonus: Math.min(0.65,
+      Math.min(0.5, (has("hulk") ? 0.2 : 0) + (has("hawkeye") ? 0.3 : 0)) +
+      (crew?.explorationBonus ?? 0)),
+    answerDiscount: 1 - (1 - (has("widow") ? 0.5 : 0)) * (1 - (crew?.communicationDiscount ?? 0)),
+    researchDiscount: Math.min(0.4, (has("panther") ? 0.25 : 0) + (crew?.researchDiscount ?? 0)),
   };
 }
 
@@ -446,7 +452,7 @@ function SlitherlinkBoard(props: {
     return { x1: pad + c * cell, y1: pad + r * cell, x2: pad + c * cell, y2: pad + (r + 1) * cell };
   };
 
-  const heroBonus = heroFactors(state).explorationBonus;
+  const heroBonus = heroFactors(state, catalog).explorationBonus;
   const reward = rewardFor(catalog, n, task.timelyLocked, task.hintsUsed, heroBonus);
   const elapsedMs = task.startedAt ? nowMs - task.startedAt : 0;
 
@@ -853,7 +859,7 @@ function SlitherlinkBoard(props: {
                 所需物資：<strong>{costText(quote.data.cost)}</strong>
                 （{n}×{n} 棋盤、{task.timelyLocked ? "完整獎勵" : "延後減半獎勵"}、目前完成進度約 {Math.round(quote.data.progressRatio * 100)}%
                 {task.hintsUsed > 0 ? `、已用 ${task.hintsUsed} 次提示` : ""}
-                {heroFactors(state).answerDiscount > 0 ? "、黑寡婦情報半價" : ""}；解得越多價格越低）
+                {heroFactors(state, catalog).answerDiscount > 0 ? "、黑寡婦情報半價" : ""}；解得越多價格越低）
               </p>
               <p className="mt-1 text-[var(--dim)]">
                 目前存量：食物 {Math.floor(state.resources.food ?? 0)}・飲用水 {Math.floor(state.resources.water ?? 0)}・零件 {Math.floor(state.resources.parts ?? 0)}。
@@ -1004,6 +1010,7 @@ export function ExplorationPanel(props: { state: State; catalog: Catalog; nowMs:
     onSettled: invalidate,
   });
 
+  const scanPowerCost = crewSkillEffects(state, catalog).scanPowerCost;
   const tasks = state.explorationTasks;
   const active = tasks.find((t) => t.status === "active");
   const offered = tasks
@@ -1017,7 +1024,7 @@ export function ExplorationPanel(props: { state: State; catalog: Catalog; nowMs:
 
   return (
     <section aria-label="探險任務：數迴解謎" className="block-panel mt-3 p-3">
-      <h2 className="pixel-font text-lg font-bold">🔭 AI 附近探測・探險任務（數迴解謎）</h2>
+      <h2 className="pixel-font text-lg font-bold">🔭 AI 掃描與附近探測・探險任務（數迴解謎）</h2>
       <p className="mt-0.5 flex h-5 items-center gap-3 overflow-hidden text-sm whitespace-nowrap">
         {queuedCount > 0 && <span className="font-bold text-[var(--gold)]">待處理 {queuedCount} 個</span>}
         {state.explorationSolvedCount > 0 && (
@@ -1028,7 +1035,9 @@ export function ExplorationPanel(props: { state: State; catalog: Catalog; nowMs:
         )}
       </p>
       <p className="mt-1 text-sm text-[var(--dim)]">
-        AI 會依目前位置與航向探測附近小行星／小星球並列出候選清單，你選一個才偏航前往（每 3–6 小時自動探測，也可手動掃描，耗電力 8、冷卻 15 分鐘）。
+        原本的「AI 掃描新行星」與「AI 附近探測」已整合為同一項：手動按一次掃描（耗電力 {scanPowerCost}、通訊技能折抵、冷卻 15 分鐘）同時
+        <strong className="text-[var(--text)]">① 發現新行星並加入地圖「已探險清單」</strong>（目前 {state.exploredBodies.length} 個天體，隨機風格、點清單可放大看地表）＋
+        <strong className="text-[var(--text)]">② 依目前位置與航向列出附近小行星／小星球候選清單</strong>，你選一個才偏航前往。每 3–6 小時自動探測只更新候選清單，不會自動發現新行星。
         <strong className="text-[var(--accent)]">偵測後 1 小時內降落探險</strong>完成數迴可得完整物資＋燃料原料；
         超過 1 小時，任務存入<strong className="text-[var(--gold)]">待處理清單</strong>，之後再玩、物資減半。候選天體 6 小時後飛離探測範圍。
         降落依距離扣引擎燃料：目前可用 <strong className="text-[var(--text)]">{Math.floor(fuelInfo.availableUnits)} 單位</strong>，
@@ -1045,25 +1054,26 @@ export function ExplorationPanel(props: { state: State; catalog: Catalog; nowMs:
           </span>
           <button
             type="button"
-            disabled={mut.isPending || (state.resources.power ?? 0) < 8}
-            aria-label="AI 探測附近小行星（耗電力 8）"
+            disabled={mut.isPending || (state.resources.power ?? 0) < scanPowerCost}
+            aria-label={`AI 掃描與附近探測：發現新行星＋列出附近可探險天體（耗電力 ${scanPowerCost}）`}
             className="block-btn ml-auto bg-[var(--gold)] px-3 py-1.5 text-sm text-black"
             onClick={() => mut.mutate(async () => await api.scanNearby({}))}
           >
-            🔭 AI 探測附近（電力 -8）
+            🔭 AI 掃描與附近探測（電力 -{scanPowerCost}）
           </button>
         </div>
         {state.nearbyCandidates.length === 0 ? (
           <p className="mt-2 text-sm text-[var(--dim)]">
             附近暫時沒有可探險的小行星／小星球。下次自動探測約 {fmtClock(state.nextExplorationAt)}，
-            或按上方按鈕立即手動掃描（耗電力 8，冷卻 15 分鐘）。
+            或按上方按鈕立即手動掃描（同時發現新行星＋刷新附近候選，耗電力 {scanPowerCost}，冷卻 15 分鐘）。
           </p>
         ) : (
           <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {state.nearbyCandidates.map((c) => {
               const timely = nowMs <= c.detectedAt + 3600_000;
               const hero = c.heroOffer ? catalog.heroes.find((h) => h.id === c.heroOffer!.heroId) : undefined;
-              const canAffordFuel = fuelInfo.availableUnits >= c.fuelCost;
+              const landingFuel = Math.max(1, Math.round(c.fuelCost * (1 - crewSkillEffects(state, catalog).navigationFuelDiscount)));
+              const canAffordFuel = fuelInfo.availableUnits >= landingFuel;
               return (
                 <div key={c.id} className={`rounded border-2 p-2.5 ${timely ? "border-[var(--accent)]" : "border-[var(--gold)]"} bg-[var(--bg)]`}>
                   <p className="font-bold">
@@ -1073,7 +1083,7 @@ export function ExplorationPanel(props: { state: State; catalog: Catalog; nowMs:
                     <li>距離：{c.bearing}約 {c.distanceKm.toLocaleString()} km</li>
                     <li>類型：{c.typeHint}（剪影，降落後揭曉風格）</li>
                     <li>預估資源：<span className="text-[var(--text)]">{c.estResource}</span></li>
-                    <li>探險難度：{c.difficulty}・降落耗燃料 <strong className={canAffordFuel ? "text-[var(--accent)]" : "text-[var(--red)]"}>{c.fuelCost} 單位</strong></li>
+                    <li>探險難度：{c.difficulty}・降落耗燃料 <strong className={canAffordFuel ? "text-[var(--accent)]" : "text-[var(--red)]"}>{landingFuel} 單位</strong>（導航技能折抵）</li>
                     <li>
                       {timely
                         ? `⚡ 即時加成：剩 ${fmtCountdown(c.detectedAt + 3600_000 - nowMs)} 降落得完整物資`
@@ -1149,7 +1159,7 @@ export function ExplorationPanel(props: { state: State; catalog: Catalog; nowMs:
           {offered.map((task) => {
             const queued = nowMs > task.deadlineAt;
             const size = sizeByTask[task.id] ?? 7;
-            const reward = rewardFor(catalog, size, !queued, 0, heroFactors(state).explorationBonus);
+            const reward = rewardFor(catalog, size, !queued, 0, heroFactors(state, catalog).explorationBonus);
             return (
               <div
                 key={task.id}
@@ -1273,7 +1283,8 @@ export function GreenhousePanel(props: {
   const dilation = Math.sqrt(1 - beta * beta);
   const hasGreenhouse = state.tech.includes("greenhouse");
   // Crew game-seconds gained per real second, mirroring the server.
-  const heroPlant = heroFactors(state).plantFactor;
+  const heroPlant = heroFactors(state, catalog).plantFactor;
+  const botanyYield = crewSkillEffects(state, catalog).botanyYield;
   const growthPerRealSec = state.speed * dilation * (hasGreenhouse ? 1.5 : 1) * heroPlant;
   const elapsedRealSec = Math.max(0, (nowMs - fetchedAt) / 1000);
 
@@ -1290,7 +1301,7 @@ export function GreenhousePanel(props: {
         <h2 className="pixel-font text-lg font-bold">🌿 船艙溫室：種植食物</h2>
         <span className="text-xs text-[var(--dim)]">
           {hasGreenhouse ? "太空溫室已研發：成長 1.5 倍、收成 +25%" : "研發「太空溫室」後成長 1.5 倍、收成 +25%"}
-          {heroPlant > 1 && `・英雄魔法加速成長 ×${heroPlant.toFixed(1)}`}
+          {heroPlant > 1 && `・英雄魔法與種植技能加速成長 ×${heroPlant.toFixed(2)}`}
           {state.harvestCount > 0 && `・已收成 ${state.harvestCount} 次`}
         </span>
       </div>
@@ -1443,7 +1454,7 @@ export function GreenhousePanel(props: {
                   className="block-btn bg-[var(--gold)] px-3 py-1.5 text-sm text-black"
                   onClick={() => mut.mutate(async () => await api.harvestCrop({ plotIndex: i }))}
                 >
-                  🧺 收成（食物 +{Math.round(c.foodYield * (hasGreenhouse ? 1.25 : 1))}）
+                  🧺 收成（食物 +{Math.round(c.foodYield * (hasGreenhouse ? 1.25 : 1) * (1 + botanyYield))}）
                 </button>
                 <button
                   type="button"

@@ -65,6 +65,21 @@ body {
 }
 .explored-scroll::-webkit-scrollbar-track { background: transparent; }
 
+/* Earth news/economy panel: height-limited vertical scroll with touch
+   momentum, contained so swiping inside never scrolls/pulls the page. */
+.earth-news-scroll {
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+.earth-news-scroll::-webkit-scrollbar { width: 6px; }
+.earth-news-scroll::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}
+.earth-news-scroll::-webkit-scrollbar-track { background: transparent; }
+
 .pixel-font {
   font-family: ui-monospace, "Courier New", monospace;
   letter-spacing: 0.02em;
@@ -142,6 +157,16 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .launch-flame, .launch-shake, .blink, .bob, .steam, .sparkle, .screen-enter { animation: none; }
+}
+
+/* Floating crew small-photo card pops up from the bottom edge. */
+@keyframes crew-float-up {
+  from { opacity: 0; transform: translateY(18px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.crew-float-in { animation: crew-float-up 0.22s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .crew-float-in { animation: none; }
 }
 
 @layer base {

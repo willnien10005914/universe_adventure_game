@@ -17,6 +17,10 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import { friendlyError } from "./errorText";
 import { HeroIcon, heroFactors } from "./gamePanels";
+import {
+  CrewPhotoFloat, CrewProfileCard, crewDisplayName, crewNickname, crewSkillEffects,
+  crewTagName, findCrewByAnyName, type CrewMember,
+} from "./crewProfiles";
 
 type Data = ApiResponse<typeof api, "getState">;
 type State = Data["state"];
@@ -59,10 +63,13 @@ type ActorDef = {
   key: string;
   kind: "crew" | "hero" | "pet";
   name: string;
+  shortName?: string;
+  starName?: string;
   role: string;
   color: string;
   hair: string;
   hero?: Hero;
+  crew?: CrewMember;
   petIcon?: string;
   health?: number;
   morale?: number;
@@ -192,7 +199,7 @@ function plantStage(
   const rate =
     state.speed * dilation *
     (state.tech.includes("greenhouse") ? 1.5 : 1) *
-    heroFactors(state).plantFactor;
+    heroFactors(state, catalog).plantFactor;
   const matureSec = crop.growDays * 86400;
   const growth = Math.min(
     matureSec * 1.5,
@@ -618,10 +625,10 @@ function PixelPerson(props: { def: ActorDef; pose: Pose | "walk"; facing: 1 | -1
               <rect x={21} y={53} width={12} height={5} fill="#15151d" />
             </>
           )}
-          {/* torso suit */}
+          {/* torso: star outfit + accent */}
           <rect x={8} y={20} width={24} height={20} fill={def.color} />
           <rect x={8} y={34} width={24} height={5} fill="#0a1024" opacity={0.35} />
-          <rect x={17} y={24} width={7} height={7} fill="#e8eefc" />
+          <rect x={17} y={24} width={7} height={7} fill={def.crew?.avatar?.accent ?? "#e8eefc"} />
           <circle cx={20.5} cy={27.5} r={2.2} fill="#5fc94e" />
           {/* arms: forward when cooking / tending / exercising */}
           {pose === "cook" || pose === "tend" || pose === "exercise" ? (
@@ -636,10 +643,43 @@ function PixelPerson(props: { def: ActorDef; pose: Pose | "walk"; facing: 1 | -1
               <rect x={32} y={22} width={7} height={16} fill={def.color} className={walking || running ? "actor-arm actor-arm-alt" : undefined} style={legStyle} />
             </>
           )}
-          {/* head + hair */}
-          <rect x={11} y={2} width={18} height={18} fill="#f0c297" />
+          {/* head + star hair style */}
+          <rect x={11} y={2} width={18} height={18} fill={def.crew?.avatar?.skin ?? "#f0c297"} />
           <rect x={11} y={2} width={18} height={7} fill={def.hair} />
           <rect x={11} y={2} width={4} height={13} fill={def.hair} />
+          {(def.crew?.avatar?.hairStyle === "long" || def.crew?.avatar?.hairStyle === "bob") && (
+            <rect x={25} y={2} width={4} height={16} fill={def.hair} />
+          )}
+          {def.crew?.avatar?.hairStyle === "braid" && (
+            <>
+              <rect x={25} y={8} width={4} height={6} fill={def.hair} />
+              <rect x={27} y={14} width={4} height={6} fill={def.hair} />
+            </>
+          )}
+          {def.crew?.avatar?.hairStyle === "curly" && (
+            <>
+              <rect x={10} y={0} width={7} height={6} fill={def.hair} />
+              <rect x={23} y={0} width={7} height={6} fill={def.hair} />
+            </>
+          )}
+          {def.crew?.avatar?.accessory === "mic" && (
+            <>
+              <circle cx={31} cy={17} r={3} fill="#15151d" />
+              <line x1={31} y1={20} x2={35} y2={28} stroke="#15151d" strokeWidth={2.4} />
+            </>
+          )}
+          {def.crew?.avatar?.accessory === "bow" && (
+            <path d="M31 4 Q38 12 31 22" stroke="#8a5a30" strokeWidth={2.6} fill="none" />
+          )}
+          {def.crew?.avatar?.accessory === "glasses" && (
+            <>
+              <rect x={15} y={11} width={6} height={5} fill="none" stroke="#15151d" strokeWidth={1.6} />
+              <rect x={23} y={11} width={6} height={5} fill="none" stroke="#15151d" strokeWidth={1.6} />
+            </>
+          )}
+          {(def.crew?.avatar?.accessory === "beard" || def.crew?.avatar?.accessory === "goatee") && (
+            <rect x={15} y={17} width={11} height={4} fill={def.hair} opacity={0.9} />
+          )}
           {pose === "lie" ? (
             <>
               <rect x={17} y={13} width={5} height={2} fill="#15151d" />
@@ -784,7 +824,28 @@ export function LoungeScene(props: {
 }) {
   const { state, catalog, nowMs, fetchedAt, crewOs, readOnly } = props;
   const [selectedActor, setSelectedActor] = useState<string | null>(null);
+  // Tapping a crew member first pops the floating small Earth photo;
+  // tapping that photo opens the full file in the HUD strip below.
+  const [floatActor, setFloatActor] = useState<string | null>(null);
+  const [showFullProfile, setShowFullProfile] = useState(false);
   const [selectedPlot, setSelectedPlot] = useState<number | null>(null);
+  useEffect(() => {
+    if (!floatActor) return;
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("[data-crew-float], [data-crew-tap]")) return;
+      setFloatActor(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFloatActor(null);
+    };
+    document.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [floatActor]);
   const [notice, setNotice] = useState("");
   const [frameNow, setFrameNow] = useState(() => Date.now());
   const runtimesRef = useRef(new Map<string, Runtime>());
@@ -810,19 +871,24 @@ export function LoungeScene(props: {
     const list: ActorDef[] = [];
     alive.forEach((crew, i) => {
       list.push({
-        key: `crew-${crew.name}`,
+        key: `crew-${crew.starId ?? crew.name}`,
         kind: "crew",
-        name: crew.name,
+        // Nickname is the primary name (log-consistent); the scene tag
+        // adds the star short name beside it, HUD shows the full star name.
+        name: crewNickname(crew),
+        shortName: crewTagName(crew),
+        starName: crew.starName,
         role: crew.role,
-        color: CREW_COLORS[i % CREW_COLORS.length] ?? "#e2574c",
-        hair: HAIR_COLORS[i % HAIR_COLORS.length] ?? "#2b2118",
+        color: crew.avatar?.outfit ?? CREW_COLORS[i % CREW_COLORS.length] ?? "#e2574c",
+        hair: crew.avatar?.hair ?? HAIR_COLORS[i % HAIR_COLORS.length] ?? "#2b2118",
+        crew,
         health: crew.health,
         morale: crew.morale,
         detail: crew.health < 50
           ? "健康警戒，盡量休息養傷"
           : crew.morale < 40
             ? "心情低落，需要放鬆交流"
-            : "狀態良好",
+            : `${crew.age ?? ""} 歲・${(crew.personality ?? []).join("、")}`,
       });
     });
     state.temporaryCrew.forEach((h) => {
@@ -861,10 +927,14 @@ export function LoungeScene(props: {
   const latestOs = useMemo(() => {
     const map = new Map<string, CrewOsEntry>();
     for (const entry of crewOs) {
-      if (!map.has(entry.crewName)) map.set(entry.crewName, entry);
+      // Entries may carry nickname, star name or short name; map them
+      // onto the crew member's nickname (the primary name).
+      const key = findCrewByAnyName(state, entry.crewName)?.name ?? entry.crewName;
+      if (!map.has(key)) map.set(key, entry);
     }
     return map;
-  }, [crewOs]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [crewOs, state.crew]);
   const speakers = defs.filter((d) => d.kind === "crew" && latestOs.has(d.name));
   const speakerKey = speakers.length > 0
     ? speakers[Math.floor(frameNow / 7000) % speakers.length]?.key
@@ -975,6 +1045,7 @@ export function LoungeScene(props: {
   }, []);
 
   const selectedDef = defs.find((d) => d.key === selectedActor) ?? null;
+  const floatDef = defs.find((d) => d.key === floatActor && d.kind === "crew" && d.crew) ?? null;
   const selectedRt = selectedDef ? runtimes.get(selectedDef.key) : undefined;
   const plotPlant = selectedPlot !== null ? (state.greenhouse.plots[selectedPlot] ?? null) : null;
   const plotInfo = plotPlant ? plantStage(state, catalog, plotPlant, nowMs, fetchedAt) : null;
@@ -992,7 +1063,7 @@ export function LoungeScene(props: {
             : "點角色看狀態，點溫室種植格種植／收成"}
         </span>
         <span className="ml-auto flex flex-wrap gap-1.5 text-xs font-bold">
-          <span className="rounded bg-[var(--surface2)] px-2 py-1">🧑‍🚀 船員 {alive.length} 人</span>
+          <span className="rounded bg-[var(--surface2)] px-2 py-1">⭐ 船員 {alive.length} 人</span>
           <span className="rounded bg-[var(--surface2)] px-2 py-1">🦸 英雄 {state.temporaryCrew.length} 位</span>
           <span className="rounded bg-[var(--surface2)] px-2 py-1">🌿 溫室 {plantedCount}/{state.greenhouse.plots.length} 格</span>
           {state.pets.length > 0 && (
@@ -1013,7 +1084,7 @@ export function LoungeScene(props: {
             shipName={state.shipName}
             traveling={Boolean(state.leg)}
             magic={magicHero}
-            deadKey={dead.map((c) => c.name).join("|")}
+            deadKey={dead.map((c) => crewNickname(c)).join("|")}
           />
 
           {/* greenhouse plots inside the scene */}
@@ -1047,11 +1118,29 @@ export function LoungeScene(props: {
               <button
                 key={def.key}
                 type="button"
-                aria-label={`查看${def.kind === "hero" ? "英雄" : def.kind === "pet" ? "寵物" : "船員"}${def.name}（${def.role}），目前${rt.activity}`}
+                data-crew-tap
+                aria-label={def.kind === "crew"
+                  ? `查看船員${def.crew ? crewDisplayName(def.crew) : def.name}地球小照片（${def.role}），目前${rt.activity}`
+                  : `查看${def.kind === "hero" ? "英雄" : "寵物"}${def.name}（${def.role}），目前${rt.activity}`}
                 aria-pressed={selectedActor === def.key}
                 onClick={() => {
-                  setSelectedActor(def.key);
                   setSelectedPlot(null);
+                  if (def.kind === "crew" && def.crew) {
+                    if (floatActor === def.key) {
+                      // Second tap on the same crew member closes it.
+                      setFloatActor(null);
+                      setSelectedActor(null);
+                      setShowFullProfile(false);
+                      return;
+                    }
+                    setSelectedActor(def.key);
+                    setFloatActor(def.key);
+                    setShowFullProfile(false);
+                    return;
+                  }
+                  setFloatActor(null);
+                  setShowFullProfile(false);
+                  setSelectedActor(def.key);
                 }}
                 className="absolute flex flex-col items-center justify-end"
                 style={{
@@ -1081,7 +1170,7 @@ export function LoungeScene(props: {
                       : "bg-black/65 text-white"
                   }`}
                 >
-                  {def.name}
+                  {def.shortName ?? def.name}
                 </span>
                 <span
                   aria-hidden
@@ -1137,6 +1226,9 @@ export function LoungeScene(props: {
             <p className="text-base font-bold">
               {selectedDef.kind === "pet" ? `${selectedDef.petIcon ?? "🐾"} ` : ""}
               {selectedDef.name}
+              {selectedDef.starName && selectedDef.starName !== selectedDef.name && (
+                <span className="ml-1.5 text-sm font-normal text-[var(--dim)]">· {selectedDef.starName}</span>
+              )}
               <span className="ml-2 text-sm text-[var(--gold)]">{selectedDef.role}</span>
             </p>
             <p className="text-sm">
@@ -1152,18 +1244,29 @@ export function LoungeScene(props: {
               </span>
             )}
             <p className="text-sm text-[var(--dim)]">{selectedDef.detail}</p>
-            {selectedDef.kind === "crew" && latestOs.get(selectedDef.name) && (
-              <p className="w-full text-sm">
-                💭 OS：「{latestOs.get(selectedDef.name)?.text}」
-                <span className="ml-1 text-xs text-[var(--dim)]">
-                  （{latestOs.get(selectedDef.name)?.model}）
-                </span>
+            {selectedDef.kind === "crew" && selectedDef.crew && !showFullProfile && (
+              <p className="w-full text-xs text-[var(--dim)]">
+                📸 已跳出{selectedDef.name}的浮動地球小照片，點小照片或「完整檔案」看年紀、個性與技能；點其他地方關閉。
               </p>
+            )}
+            {selectedDef.kind === "crew" && selectedDef.crew && showFullProfile && (
+              <div className="w-full">
+                <CrewProfileCard
+                  crew={selectedDef.crew}
+                  catalog={catalog}
+                  activity={selectedRt?.activity ?? "在船內活動"}
+                  latestOs={latestOs.get(selectedDef.name)?.text}
+                />
+              </div>
             )}
             <button
               type="button"
               className="block-btn ml-auto bg-[var(--surface2)] px-2.5 py-1 text-xs"
-              onClick={() => setSelectedActor(null)}
+              onClick={() => {
+                setSelectedActor(null);
+                setFloatActor(null);
+                setShowFullProfile(false);
+              }}
             >
               關閉
             </button>
@@ -1235,7 +1338,7 @@ export function LoungeScene(props: {
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                 <span className="text-sm text-[var(--dim)]">
                   {plotInfo.mature
-                    ? `成熟了！收成食物 +${Math.round(plotInfo.crop.foodYield * (state.tech.includes("greenhouse") ? 1.25 : 1))}${plotInfo.crop.regrowDays > 0 ? `，留株每 ${plotInfo.crop.regrowDays} 日再結果` : "，並留種 +1 包"}。`
+                    ? `成熟了！收成食物 +${Math.round(plotInfo.crop.foodYield * (state.tech.includes("greenhouse") ? 1.25 : 1) * (1 + crewSkillEffects(state, catalog).botanyYield))}${plotInfo.crop.regrowDays > 0 ? `，留株每 ${plotInfo.crop.regrowDays} 日再結果` : "，並留種 +1 包"}。`
                     : `約再 ${((1 - plotInfo.progress) * plotInfo.crop.growDays).toFixed(1)} 遊戲日成熟（離線也繼續長）。`}
                 </span>
                 <button
@@ -1265,12 +1368,23 @@ export function LoungeScene(props: {
             OS 氣泡會跟著說話的人。
             {magicHero ? "✨ 英雄魔法正在催生溫室植物。" : ""}
             {dead.length > 0
-              ? `🕯 紀念牆上掛著 ${dead.map((c) => c.name).join("、")} 的黑白照片。`
+              ? `🕯 紀念牆上掛著 ${dead.map((c) => crewDisplayName(c)).join("、")} 的黑白紀念照片。`
               : ""}
-            {readOnly ? "（唯讀觀看）" : "點任一角色或種植格互動；往下滑看船員狀態、物資與船員 OS。"}
+            {readOnly ? "（唯讀觀看，點船員可看地球小照片）" : "點船員先跳出浮動地球小照片、點種植格互動；往下滑看船員狀態、物資與船員 OS。"}
           </p>
         )}
       </div>
+      {floatDef?.crew && (
+        <CrewPhotoFloat
+          key={floatDef.key}
+          crew={floatDef.crew}
+          onOpenProfile={() => {
+            setFloatActor(null);
+            setShowFullProfile(true);
+          }}
+          onClose={() => setFloatActor(null)}
+        />
+      )}
     </section>
   );
 }

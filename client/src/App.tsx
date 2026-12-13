@@ -8,6 +8,10 @@ import { SurvivalPanel, drawPlanet } from "./survivalPanels";
 import { CockpitScreen } from "./cockpit";
 import { LoungeScene } from "./lounge";
 import { friendlyError } from "./errorText";
+import {
+  CrewAvatar, CrewPhotoFloat, CrewProfileCard, CrewSkillChips, TeamSkillSummary,
+  crewNickname, crewSkillEffects, findCrewByAnyName,
+} from "./crewProfiles";
 
 type Data = ApiResponse<typeof api, "getState">;
 type State = Data["state"];
@@ -90,14 +94,14 @@ const CREW_OS_TAGS: Record<CrewOsEntry["tag"], { label: string; className: strin
   important: { label: "⭐ 重要", className: "border-[var(--orange)] text-[var(--orange)]" },
 };
 
-function CrewOsPanel({ entries }: { entries: CrewOsEntry[] }) {
+function CrewOsPanel({ entries, state, catalog }: { entries: CrewOsEntry[]; state: State; catalog: Catalog }) {
   return (
     <div className="mt-3">
       <h3 className="pixel-font font-bold">
         💬 船員 OS（近期對話{entries.length > 0 ? `・最近 ${entries.length} 筆` : ""}）
       </h3>
       <p className="mt-0.5 text-xs text-[var(--dim)]">
-        不同 AI 模型扮演船員，依任務紀錄自動對話；標記好笑／吵架／重要的會同步進下方任務紀錄「船員 OS 精選」供 review。
+        llama／不同 AI 模型扮演船員（暱稱為主名、旁邊是明星原名，與任務日誌一致），依個性、專業技能與任務紀錄對話：會互相教學提升技能，也會分享地球演員與 K-pop 笑話；好笑／吵架／重要的會同步進任務紀錄「船員 OS 精選」。
       </p>
       {entries.length === 0 ? (
         <p className="mt-2 rounded border-2 border-dashed border-[var(--border)] px-3 py-3 text-sm text-[var(--dim)]">
@@ -111,11 +115,26 @@ function CrewOsPanel({ entries }: { entries: CrewOsEntry[] }) {
         >
           {entries.map((e) => {
             const tag = CREW_OS_TAGS[e.tag];
+            const speaker = findCrewByAnyName(state, e.crewName);
+            const lessonSkill = e.skillLesson
+              ? catalog.crewSkills.find((x) => x.id === e.skillLesson?.skillId)
+              : undefined;
             return (
               <li key={e.id} className="rounded border-2 border-[var(--border)] bg-[var(--surface2)] px-3 py-2">
                 <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-                  <span className="font-bold">🧑‍🚀 {e.crewName}</span>
-                  <span className="text-[var(--gold)]">{e.role}</span>
+                  {speaker && <CrewAvatar crew={speaker} size={28} dead={speaker.alive === false} />}
+                  <span className="font-bold">{speaker ? crewNickname(speaker) : e.crewName}</span>
+                  {speaker?.starName && speaker.starName !== crewNickname(speaker) && (
+                    <span className="text-[var(--dim)]">· {speaker.starName}</span>
+                  )}
+                  <span className="text-[var(--gold)]">{speaker?.role ?? e.role}</span>
+                  {e.skillLesson && (
+                    <span className="rounded border-2 border-[var(--accent)] px-1.5 py-0.5 text-[11px] font-bold text-[var(--accent)]">
+                      🎓 技能教學：{lessonSkill?.icon ?? "⭐"}{lessonSkill?.name ?? e.skillLesson.skillId}
+                      {" "}經驗 +{e.skillLesson.xpAwarded ?? e.skillLesson.xp}
+                      {e.skillLesson.studentLevel ? `（Lv${e.skillLesson.studentLevel}）` : ""}
+                    </span>
+                  )}
                   <span className="pixel-font rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 text-[11px] text-[var(--dim)]">
                     {e.model}
                   </span>
@@ -455,9 +474,38 @@ function UniverseMap(props: {
   const exploredNames = new Set(explored.map((b) => b.name));
   const isExplored = (id?: string, name?: string) =>
     (!!id && exploredIds.has(id)) || (!!name && exploredNames.has(name));
-  const [selectedPathId, setSelectedPathId] = useState<string | null>(null);
-  const [mapNotice, setMapNotice] = useState("");
-  const selectedPath = (state.flightPath ?? []).find((x) => x.id === selectedPathId) ?? null;
+  // Single map info bubble: the key is the tapped icon's hit id
+  // ("rocket", a destination/planet/explored id, "treasure:<id>",
+  // "path:<id>", "base:<id>", "rescue:<id>", "pending", "center").
+  // Tapping the same icon closes it; tapping another replaces it, so
+  // only one info bubble is ever open. The deviation record lines and
+  // the short heading prediction show only while the rocket is
+  // selected; by default the map shows just the green target route.
+  const [mapInfoKey, setMapInfoKey] = useState<string | null>(null);
+  const mapInfoAnchor = useRef<{ x: number; y: number }>({ x: 180, y: 170 });
+  const showPath = selected === "rocket";
+  const closeMapInfo = () => {
+    setMapInfoKey(null);
+    onClearSelection();
+  };
+  // Keep the bubble in sync when selection changes from outside the
+  // canvas (route list, explored list, rocket panel close button):
+  // selecting the rocket/destination opens its bubble, clearing the
+  // selection closes a rocket/destination bubble. A path-marker
+  // bubble survives while the rocket stays selected so the deviation
+  // lines remain visible while reviewing a marker.
+  useEffect(() => {
+    if (selected === "rocket") {
+      setMapInfoKey((k) => (k?.startsWith("path:") ? k : "rocket"));
+    } else if (selected) {
+      setMapInfoKey(selected);
+    } else {
+      setMapInfoKey((k) =>
+        k === "rocket" || (k !== null && catalog.destinations.some((d) => d.id === k)) ? null : k,
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected]);
   const [planetZoom, setPlanetZoom] = useState(1);
   const [planetPan, setPlanetPan] = useState({ x: 0, y: 0 });
   const planetCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -583,6 +631,7 @@ function UniverseMap(props: {
     const target = bestLayerFor(state);
     setLayer(target);
     centerOnRocket(target, target === 0 ? 1 : 1.15);
+    setMapInfoKey("rocket");
     onSelectRocket();
   };
   // Follow mode: re-center whenever the rocket moves, the layer changes,
@@ -640,6 +689,7 @@ function UniverseMap(props: {
     ctx.textAlign = "center";
     ctx.fillText(L.center, cx, cy + Math.max(10, baseR * 0.07) + 16);
     if (layer === 0) hits.push({ id: "earth", x: cx, y: cy, r: 40, planetId: "earth" });
+    else hits.push({ id: "center", x: cx, y: cy, r: 38 });
     // bodies: unexplored planets/destinations are silhouettes with a
     // question mark — no surface, ring, diameter, or resource details
     // until arrived at, landed on, or scanned (then they join the list).
@@ -788,68 +838,75 @@ function UniverseMap(props: {
           hits.push({ id: b.id, x: bx, y: by, r: 34, planetId: b.id });
         });
     }
-    // ---- flight path: planned route (dashed), actual flown path
-    // (solid green), deviation segments (orange). Markers are clickable.
-    const pathPoints = [...(state.flightPath ?? [])].sort(
-      (a, b) => (a.at ?? 0) - (b.at ?? 0),
-    );
-    const plannedLegs = new Map<string, { from: string; to: string }>();
-    for (const pt of pathPoints) {
-      if (pt.legFrom !== pt.legTo) plannedLegs.set(`${pt.legFrom}->${pt.legTo}`, { from: pt.legFrom, to: pt.legTo });
-    }
-    if (state.leg) plannedLegs.set(`${state.leg.fromId}->${state.leg.toId}`, { from: state.leg.fromId, to: state.leg.toId });
-    for (const leg of plannedLegs.values()) {
-      const a = px(anchorUnit(layer, leg.from));
-      const b = px(anchorUnit(layer, leg.to));
-      ctx.strokeStyle = "rgba(160,190,255,0.55)";
-      ctx.lineWidth = 2;
-      ctx.setLineDash([7, 7]);
-      ctx.beginPath();
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-    const actualPts = pathPoints.map((pt) => ({
-      pt,
-      xy: px(legPointUnit(layer, pt.legFrom, pt.legTo, pt.frac, pt.lateral)),
-    }));
-    // Append the rocket's current position so the actual path ends there.
-    const rocketNow = px(rocketUnit(state, layer, traveledKm));
-    for (let i = 1; i < actualPts.length; i++) {
-      const prev = actualPts[i - 1]!;
-      const cur = actualPts[i]!;
-      ctx.strokeStyle = cur.pt.segment === "deviation" ? "#ff8a3c" : "#5fc94e";
-      ctx.lineWidth = cur.pt.segment === "deviation" ? 4 : 3;
-      ctx.beginPath();
-      ctx.moveTo(prev.xy.x, prev.xy.y);
-      ctx.lineTo(cur.xy.x, cur.xy.y);
-      ctx.stroke();
-    }
-    if (actualPts.length > 0 && state.leg) {
-      const last = actualPts[actualPts.length - 1]!;
-      ctx.strokeStyle = Math.abs(state.shipLateral ?? 0) > 0.05 ? "#ff8a3c" : "#5fc94e";
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(last.xy.x, last.xy.y);
-      ctx.lineTo(rocketNow.x, rocketNow.y);
-      ctx.stroke();
-    }
-    const markerIcon: Record<string, string> = {
-      depart: "🚀", waypoint: "•", deviation: "🕹", treasure: "🎁", event: "⚠",
-      arrival: "🏁", rescue: "🆘", hero: "🦸", blackhole: "🕳", exploration: "🪨",
-    };
-    for (const { pt, xy } of actualPts) {
-      ctx.fillStyle = selectedPathId === pt.id ? "#f2c94c" : pt.segment === "deviation" ? "#ff8a3c" : "#bff0c8";
-      ctx.beginPath();
-      ctx.arc(xy.x, xy.y, selectedPathId === pt.id ? 7 : 5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = "#000";
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      ctx.font = "11px 'Noto Sans TC', sans-serif";
-      ctx.fillText(markerIcon[pt.kind] ?? "•", xy.x, xy.y - 10);
-      hits.push({ id: `path:${pt.id}`, x: xy.x, y: xy.y, r: 26 });
+    // ---- deviation record (only while the rocket is selected):
+    // past planned legs (blue dashed), actual flown path (green),
+    // deviation segments (orange) and clickable event markers. By
+    // default none of this is drawn — only the green target route
+    // for the current leg (below) keeps the map clean.
+    if (showPath) {
+      const pathPoints = [...(state.flightPath ?? [])].sort(
+        (a, b) => (a.at ?? 0) - (b.at ?? 0),
+      );
+      const plannedLegs = new Map<string, { from: string; to: string }>();
+      for (const pt of pathPoints) {
+        if (pt.legFrom !== pt.legTo) plannedLegs.set(`${pt.legFrom}->${pt.legTo}`, { from: pt.legFrom, to: pt.legTo });
+      }
+      // The current leg is the green target route, not a blue record.
+      if (state.leg) plannedLegs.delete(`${state.leg.fromId}->${state.leg.toId}`);
+      for (const leg of plannedLegs.values()) {
+        const a = px(anchorUnit(layer, leg.from));
+        const b = px(anchorUnit(layer, leg.to));
+        ctx.strokeStyle = "rgba(160,190,255,0.5)";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([7, 7]);
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      const actualPts = pathPoints.map((pt) => ({
+        pt,
+        xy: px(legPointUnit(layer, pt.legFrom, pt.legTo, pt.frac, pt.lateral)),
+      }));
+      // Append the rocket's current position so the actual path ends there.
+      const rocketNow = px(rocketUnit(state, layer, traveledKm));
+      for (let i = 1; i < actualPts.length; i++) {
+        const prev = actualPts[i - 1]!;
+        const cur = actualPts[i]!;
+        ctx.strokeStyle = cur.pt.segment === "deviation" ? "#ff8a3c" : "rgba(95,201,78,0.85)";
+        ctx.lineWidth = cur.pt.segment === "deviation" ? 4 : 2.5;
+        ctx.beginPath();
+        ctx.moveTo(prev.xy.x, prev.xy.y);
+        ctx.lineTo(cur.xy.x, cur.xy.y);
+        ctx.stroke();
+      }
+      if (actualPts.length > 0 && state.leg) {
+        const last = actualPts[actualPts.length - 1]!;
+        ctx.strokeStyle = Math.abs(state.shipLateral ?? 0) > 0.05 ? "#ff8a3c" : "rgba(95,201,78,0.85)";
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(last.xy.x, last.xy.y);
+        ctx.lineTo(rocketNow.x, rocketNow.y);
+        ctx.stroke();
+      }
+      const markerIcon: Record<string, string> = {
+        depart: "🚀", waypoint: "•", deviation: "🕹", treasure: "🎁", event: "⚠",
+        arrival: "🏁", rescue: "🆘", hero: "🦸", blackhole: "🕳", exploration: "🪨",
+      };
+      for (const { pt, xy } of actualPts) {
+        const active = mapInfoKey === `path:${pt.id}`;
+        ctx.fillStyle = active ? "#f2c94c" : pt.segment === "deviation" ? "#ff8a3c" : "#bff0c8";
+        ctx.beginPath();
+        ctx.arc(xy.x, xy.y, active ? 7 : 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#000";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.font = "11px 'Noto Sans TC', sans-serif";
+        ctx.fillText(markerIcon[pt.kind] ?? "•", xy.x, xy.y - 10);
+        hits.push({ id: `path:${pt.id}`, x: xy.x, y: xy.y, r: 30 });
+      }
     }
     // Treasure points ahead on the current leg (deviate to collect).
     for (const treasure of state.treasures ?? []) {
@@ -927,19 +984,35 @@ function UniverseMap(props: {
         ctx.fillStyle = "#93a4c8";
         ctx.fillText(`${state.pendingEvent.bodyName ?? "未登錄行星"}・尚未探險`, bx, by + 44);
       }
+      hits.push({ id: "pending", x: bx, y: by, r: 44 });
     }
-    // route: from the leg's origin anchor to its destination anchor
+    // Green target route for the current leg — the one line always
+    // shown by default: faint green for the whole leg, solid bright
+    // green for the part already flown, arrowhead at the target.
     if (state.leg) {
       const a = px(anchorUnit(layer, state.leg.fromId));
       const b = px(anchorUnit(layer, state.leg.toId));
-      ctx.strokeStyle = "rgba(95,201,78,0.75)";
-      ctx.lineWidth = 2;
-      ctx.setLineDash([5, 5]);
+      const frac = Math.min(1, Math.max(0, traveledKm / state.leg.distanceKm));
+      ctx.strokeStyle = "rgba(95,201,78,0.45)";
+      ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
       ctx.lineTo(b.x, b.y);
       ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.strokeStyle = "#5fc94e";
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(a.x + (b.x - a.x) * frac, a.y + (b.y - a.y) * frac);
+      ctx.stroke();
+      const ang = Math.atan2(b.y - a.y, b.x - a.x);
+      ctx.fillStyle = "#5fc94e";
+      ctx.beginPath();
+      ctx.moveTo(b.x, b.y);
+      ctx.lineTo(b.x - Math.cos(ang - 0.42) * 13, b.y - Math.sin(ang - 0.42) * 13);
+      ctx.lineTo(b.x - Math.cos(ang + 0.42) * 13, b.y - Math.sin(ang + 0.42) * 13);
+      ctx.closePath();
+      ctx.fill();
       // destination marker + label (silhouette until explored)
       const dest = destOf(state.leg.toId);
       const destExplored = isExplored(state.leg.toId, dest?.name);
@@ -986,6 +1059,7 @@ function UniverseMap(props: {
       ctx.fillStyle = "#ffe9a8";
       ctx.font = "bold 10px 'Noto Sans TC', sans-serif";
       ctx.fillText("🏠 基地", bx2, by2 + 18);
+      hits.push({ id: `base:${base.id}`, x: bx2, y: by2, r: 34 });
     }
     // rescue / supply-pod landmarks racing toward the rocket (ETA label)
     for (const m of state.supplyMissions) {
@@ -1006,6 +1080,7 @@ function UniverseMap(props: {
       ctx.fillRect(mp.x + 18 - w / 2, mp.y - 52, w, 16);
       ctx.fillStyle = "#ffe9a8";
       ctx.fillText(label, mp.x + 18, mp.y - 41);
+      hits.push({ id: `rescue:${m.id}`, x: mp.x + 18, y: mp.y - 18, r: 38 });
     }
     // rocket: at its anchor (Earth orbit when home), offset a touch so it
     // doesn't cover the planet marker when docked.
@@ -1036,6 +1111,51 @@ function UniverseMap(props: {
       ctx.arc(rx, ry, 38, 0, Math.PI * 2);
       ctx.stroke();
     }
+    // Heading prediction (rocket selected, traveling): a short dashed
+    // arrow ahead of the rocket only — where it is heading next,
+    // easing back toward the green route as lateral deviation decays
+    // (mirrors the server's shipLateral decay). Capped in pixels so
+    // it never draws the whole remaining leg.
+    if (showPath && state.leg) {
+      const fracNow = Math.min(1, Math.max(0, traveledKm / state.leg.distanceKm));
+      const ahead = px(legPointUnit(
+        layer, state.leg.fromId, state.leg.toId,
+        Math.min(1, fracNow + 0.14), (state.shipLateral ?? 0) * 0.45,
+      ));
+      const dx = ahead.x - rx;
+      const dy = ahead.y - ry;
+      const len = Math.hypot(dx, dy) || 1;
+      const cap = Math.min(len, 88);
+      const tx = rx + (dx / len) * cap;
+      const ty = ry + (dy / len) * cap;
+      ctx.save();
+      ctx.strokeStyle = "#f2c94c";
+      ctx.lineWidth = 3.5;
+      ctx.setLineDash([7, 5]);
+      ctx.beginPath();
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(tx, ty);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const ang = Math.atan2(ty - ry, tx - rx);
+      ctx.fillStyle = "#f2c94c";
+      ctx.beginPath();
+      ctx.moveTo(tx + Math.cos(ang) * 6, ty + Math.sin(ang) * 6);
+      ctx.lineTo(tx - Math.cos(ang - 0.45) * 14, ty - Math.sin(ang - 0.45) * 14);
+      ctx.lineTo(tx - Math.cos(ang + 0.45) * 14, ty - Math.sin(ang + 0.45) * 14);
+      ctx.closePath();
+      ctx.fill();
+      const predLabel = `預測方向 → ${destOf(state.leg.toId)?.name ?? ""}`;
+      ctx.font = "bold 11px 'Noto Sans TC', sans-serif";
+      const pw = ctx.measureText(predLabel).width + 10;
+      const lx = Math.min(Math.max(tx, pw / 2 + 4), size.w - pw / 2 - 4);
+      const ly = Math.min(Math.max(ty - 18, 14), size.h - 8);
+      ctx.fillStyle = "rgba(60,45,0,0.88)";
+      ctx.fillRect(lx - pw / 2, ly - 12, pw, 17);
+      ctx.fillStyle = "#ffe9a8";
+      ctx.fillText(predLabel, lx, ly);
+      ctx.restore();
+    }
     drawRocket(ctx, rx, ry, 2.8, state.phase === "traveling");
     const rocketLabel =
       state.phase === "prelaunch"
@@ -1051,9 +1171,24 @@ function UniverseMap(props: {
     ctx.fillRect(rx - labelW / 2, ry - 46, labelW, 18);
     ctx.fillStyle = "#bff0c8";
     ctx.fillText(rocketLabel, rx, ry - 33);
-    hits.push({ id: "rocket", x: rx, y: ry, r: 52 });
+    hits.push({ id: "rocket", x: rx, y: ry, r: 46 });
+    // Gold ring on the icon whose info bubble is open (rocket and
+    // destination already draw their own selection rings).
+    if (mapInfoKey && mapInfoKey !== "rocket" && mapInfoKey !== selected) {
+      const active = hits.find((h) => h.id === mapInfoKey);
+      if (active) {
+        ctx.save();
+        ctx.strokeStyle = "#f2c94c";
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.arc(active.x, active.y, 24, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
     hitTargets.current = hits;
-  }, [size, view, layer, state, traveledKm, selected, catalog, selectedPathId]);
+  }, [size, view, layer, state, traveledKm, selected, catalog, mapInfoKey, showPath]);
 
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     (e.target as HTMLCanvasElement).setPointerCapture(e.pointerId);
@@ -1097,31 +1232,38 @@ function UniverseMap(props: {
       if (rect) {
         const x = e.clientX - rect.left;
         const y = e.clientY - rect.top;
-        // nearest target within its (generous) touch radius; rocket first
-        const sorted = [...hitTargets.current].sort((a, b) =>
-          a.id === "rocket" ? -1 : b.id === "rocket" ? 1 : Math.hypot(x - a.x, y - a.y) - Math.hypot(x - b.x, y - b.y),
-        );
-        const hit = sorted.find((t) => Math.hypot(x - t.x, y - t.y) <= t.r);
-        if (!hit) onClearSelection();
-        else if (hit.id === "rocket") onSelectRocket();
-        else if (hit.id.startsWith("path:")) {
-          setSelectedPathId(hit.id.slice(5));
-          setMapNotice("");
-        } else if (hit.id.startsWith("treasure:")) {
-          const treasure = (state.treasures ?? []).find((x) => `treasure:${x.id}` === hit.id);
-          setMapNotice(treasure
-            ? `🎁 寶物點：${treasure.icon}${treasure.name}在航線${treasure.lateral < 0 ? "左" : "右"}側、航程約 ${Math.round(treasure.frac * 100)}% 處。到座艙用搖桿往${treasure.lateral < 0 ? "左" : "右"}偏航靠近，經過時自動取得（耗少量燃料）。`
-            : "");
-        } else {
-          const isDest = catalog.destinations.some((d) => d.id === hit.id);
-          if (isDest) onSelectDest(hit.id);
-          if (hit.planetId && isExplored(hit.planetId)) {
-            setPlanetFocus(hit.planetId);
-            setMapNotice("");
-          } else if (hit.planetId) {
-            const name = catalog.planets.find((pl) => pl.id === hit.planetId)?.name ?? "這顆星球";
-            setMapNotice(`❓ ${name}尚未探險：地圖只顯示剪影與位置，抵達、降落探險或掃描發現後才會加入已探險清單並揭曉地表細節。${isDest ? "仍可設為航向目標。" : ""}`);
+        // Nearest icon within its (generous) touch radius, scored by
+        // distance relative to radius so a treasure beside the rocket
+        // stays tappable; the rocket gets a small priority bonus.
+        const score = (t: { id: string; x: number; y: number; r: number }) =>
+          Math.hypot(x - t.x, y - t.y) / t.r - (t.id === "rocket" ? 0.15 : 0);
+        const hit = [...hitTargets.current]
+          .filter((t) => Math.hypot(x - t.x, y - t.y) <= t.r)
+          .sort((a, b) => score(a) - score(b))[0];
+        if (!hit) {
+          // Blank space: close the bubble and return to the default
+          // green-route-only view.
+          closeMapInfo();
+        } else if (mapInfoKey === hit.id) {
+          // Tapping the same icon again closes its info. Closing the
+          // rocket/destination also clears the selection (hiding the
+          // deviation lines); closing a path marker keeps the rocket
+          // selected so the record lines stay for further review.
+          setMapInfoKey(null);
+          if (hit.id === "rocket" || catalog.destinations.some((d) => d.id === hit.id)) {
+            onClearSelection();
           }
+        } else {
+          // A different icon replaces the previous bubble (single
+          // info at a time). Explored planets show info first; the
+          // bubble's button zooms into the surface.
+          mapInfoAnchor.current = { x: hit.x, y: hit.y };
+          setMapInfoKey(hit.id);
+          if (hit.id === "rocket") onSelectRocket();
+          else if (hit.id.startsWith("path:")) {
+            if (selected !== "rocket") onSelectRocket();
+          } else if (catalog.destinations.some((d) => d.id === hit.id)) onSelectDest(hit.id);
+          else onClearSelection();
         }
       }
     }
@@ -1143,6 +1285,163 @@ function UniverseMap(props: {
   };
 
   const L = LAYERS[layer] ?? LAYERS[0]!;
+
+  // Info bubble content, derived fresh each render from the tapped
+  // icon's key so rocket progress/ETA stay live while it is open.
+  const buildMapInfo = (key: string): { title: string; lines: string[]; zoomPlanetId?: string } | null => {
+    if (key === "rocket") {
+      const lines: string[] = [];
+      if (state.leg) {
+        const from = destOf(state.leg.fromId);
+        const to = destOf(state.leg.toId);
+        const frac = Math.min(1, Math.max(0, traveledKm / state.leg.distanceKm));
+        const a = anchorUnit(layer, state.leg.fromId);
+        const b = anchorUnit(layer, state.leg.toId);
+        // Canvas north is up (-y): 8-point compass of the heading.
+        const dirs = ["東", "東南", "南", "西南", "西", "西北", "北", "東北"];
+        const heading = dirs[Math.round(Math.atan2(b.uy - a.uy, b.ux - a.ux) / (Math.PI / 4) + 8) % 8];
+        const lateral = state.shipLateral ?? 0;
+        lines.push(`🧭 正往${heading}方前進，目標 ${to?.name ?? ""}（金色虛線箭頭＝接下來一小段預測方向）`);
+        lines.push(`${from?.name ?? ""} → ${to?.name ?? ""}・進度 ${(frac * 100).toFixed(1)}%・剩餘 ${fmtKm(Math.max(0, state.leg.distanceKm - traveledKm))}`);
+        const engine = catalog.engines.find((e) => e.id === state.engineId);
+        if (state.pendingEvent) {
+          lines.push("⏸ 事件處理中，航行暫停，抵達時間順延。");
+        } else if (engine) {
+          const effSpeed = engine.speedKmS * heroFactors(state, catalog).speedFactor;
+          const remainGameSec = Math.max(0, state.leg.distanceKm - traveledKm) / effSpeed;
+          const etaMs = Date.now() + (remainGameSec / Math.max(1, state.speed)) * 1000;
+          lines.push(`🕐 預計抵達（台北時間）${fmtDateTime(etaMs)}・剩餘航程 ${fmtDuration(remainGameSec)}（遊戲時間）`);
+        }
+        lines.push(
+          Math.abs(lateral) <= 0.05
+            ? "🟢 在綠色目標航線上，未偏航。"
+            : `🟠 偏航在航線${lateral < 0 ? "左" : "右"}側，預測方向正逐漸回正靠回航線。`,
+        );
+        lines.push(`偏航紀錄線已顯示（橘線＝偏航段，點標記看原因）；已偏航 ${state.deviationCount ?? 0} 次。再點火箭或空白關閉。`);
+      } else {
+        lines.push(
+          state.phase === "prelaunch"
+            ? "在台北發射場待命，尚未升空。"
+            : `停靠${destOf(state.currentId)?.name ?? ""}，目前沒有航行中的目標航線。`,
+        );
+        lines.push(`船體 ${Math.round(state.hull)}%・船員 ${state.crew.length} 人・已偏航 ${state.deviationCount ?? 0} 次（偏航紀錄線已顯示）。`);
+      }
+      return { title: `🚀 ${state.shipName}（火箭）`, lines };
+    }
+    if (key.startsWith("treasure:")) {
+      const t = (state.treasures ?? []).find((x) => `treasure:${x.id}` === key);
+      if (!t) return null;
+      return {
+        title: `🎁 寶物點・${t.icon}${t.name}`,
+        lines: [
+          `在綠色航線${t.lateral < 0 ? "左" : "右"}側、航程約 ${Math.round(t.frac * 100)}% 處。`,
+          readOnly
+            ? "觀看模式只能看，不能偏航取得。"
+            : `到座艙用搖桿往${t.lateral < 0 ? "左" : "右"}偏航靠近，經過時自動取得（耗少量燃料，偏航會記在火箭的紀錄線上）。`,
+        ],
+      };
+    }
+    if (key.startsWith("path:")) {
+      const pt = (state.flightPath ?? []).find((x) => `path:${x.id}` === key);
+      if (!pt) return null;
+      return {
+        title: pt.label,
+        lines: [
+          `${pt.segment === "deviation" ? "🟠 偏航段" : pt.segment === "planned" ? "原定航線" : "實際路徑"}${pt.at ? `・${fmtDateTime(pt.at)}` : ""}`,
+          pt.detail,
+        ],
+      };
+    }
+    if (key.startsWith("base:")) {
+      const base = state.bases.find((x) => `base:${x.id}` === key);
+      if (!base) return null;
+      return {
+        title: `🏠 基地・${base.name}`,
+        lines: [
+          `位置：${base.locationId ? destOf(base.locationId)?.name ?? base.sourceName : base.sourceName}・等級 ${base.level}`,
+          `建立於 ${fmtDateTime(base.establishedAt)}・距地球 ${fmtKm(base.distFromEarthKm)}`,
+          "物資不足時可呼叫基地物資艙，與地球救援船競速抵達。",
+        ],
+      };
+    }
+    if (key.startsWith("rescue:")) {
+      const m = state.supplyMissions.find((x) => `rescue:${x.id}` === key);
+      if (!m) return null;
+      const remainMin = Math.max(0, Math.ceil((m.etaAt - Date.now()) / 60000));
+      return {
+        title: `${m.source === "earth" ? "🚀 地球救援船" : "📦 基地物資艙"}・${m.sourceName}`,
+        lines: [
+          `正趕往火箭，預計 ${fmtDateTime(m.etaAt)} 抵達（約 ${remainMin} 分鐘）${m.extra ? "・額外補給" : ""}。`,
+          m.economyIndex !== null ? `出發時世界經濟指數 ${m.economyIndex}（越高救援越快）。` : "基地就近支援，通常比地球救援快。",
+        ],
+      };
+    }
+    if (key === "pending") {
+      const ev = state.pendingEvent;
+      if (!ev) return null;
+      const name = ev.bodyName ?? ev.title;
+      return {
+        title: ev.kind === "blackhole" ? `🕳 ${name}・引力警告` : ev.kind === "planet" ? `❓ ${name}・尚未探險` : `⚠ ${ev.title}`,
+        lines: [
+          ev.kind === "planet"
+            ? "地圖只顯示剪影與位置，風格、地表與資源未解鎖；降落探險或掃描後才揭曉。"
+            : ev.desc.length > 140 ? `${ev.desc.slice(0, 140)}…` : ev.desc,
+          readOnly ? "觀看模式只能看，事件由操控者處理。" : "在主畫面事件面板選擇處理方式，逾時會自動繞過。",
+        ],
+      };
+    }
+    if (key === "center") {
+      return {
+        title: `◎ ${L.center}`,
+        lines: [`第 ${layer + 1}/9 層・${L.name}，尺度 ${L.scale}。`, "拖曳平移、雙指或滾輪縮放可換層看更大／更小範圍。"],
+      };
+    }
+    // Destination / catalog planet / explored custom body.
+    const dest = catalog.destinations.find((d) => d.id === key);
+    const planet = catalog.planets.find((pl) => pl.id === key);
+    const body = explored.find((b) => b.id === key);
+    const name = dest?.name ?? planet?.name ?? body?.name;
+    if (!name) return null;
+    const exploredHere = isExplored(key, name);
+    const status = state.leg?.toId === key
+      ? "🎯 目前目標"
+      : !state.leg && state.currentId === key
+        ? "🚀 火箭停靠中"
+        : exploredHere ? "已探險" : "尚未探險";
+    const lines: string[] = [];
+    if (exploredHere) {
+      if (body) {
+        lines.push(`${body.desc}${body.resource ? ` 富含${body.resource}。` : ""}`);
+        lines.push(`${body.diameterKm > 0 ? `直徑 ${body.diameterKm.toLocaleString()} km・` : ""}${body.type}・${body.ring}・${body.source}${body.exploredAt ? `・${fmtDateTime(body.exploredAt)}` : ""}`);
+        if (body.note) lines.push(`紀錄：${body.note}`);
+      } else if (dest) {
+        lines.push(`${dest.desc}${dest.mineName ? ` 可採：${dest.mineName}。` : ""}`);
+        lines.push(`${dest.diameterKm > 0 ? `直徑 ${dest.diameterKm.toLocaleString()} km・` : ""}${dest.bodyType}・${dest.ring}`);
+      } else if (planet) {
+        lines.push(planet.features);
+        lines.push(`直徑 ${planet.diameterKm.toLocaleString()} km・${planet.type}・${planet.ring}`);
+      }
+    } else {
+      lines.push("尚未探險：地圖只顯示剪影與「？」，風格、地表、直徑與資源未解鎖；抵達、降落探險或掃描發現後加入已探險清單。");
+      if (dest) lines.push(readOnly ? "觀看模式不能設定航向。" : "仍可設為航向目標（下方資訊面板可出發）。");
+    }
+    if (dest) {
+      lines.push(
+        state.leg?.toId === key
+          ? `距火箭剩餘 ${fmtKm(Math.max(0, state.leg.distanceKm - traveledKm))}（綠色航線終點）。`
+          : `距地球 ${fmtKm(dest.distFromEarthKm)}。`,
+      );
+    }
+    return {
+      title: `${body?.style === "blackhole" ? "🕳" : exploredHere ? "🪐" : "❓"} ${name}・${status}`,
+      lines,
+      zoomPlanetId: exploredHere && (planet || body) ? key : undefined,
+    };
+  };
+  const mapInfo = mapInfoKey ? buildMapInfo(mapInfoKey) : null;
+  const mapInfoPos = mapInfoKey
+    ? hitTargets.current.find((h) => h.id === mapInfoKey) ?? mapInfoAnchor.current
+    : null;
 
   // Explored list (integrated into the map): only bodies already
   // arrived at / landed on / scanned / passed appear here with details.
@@ -1290,36 +1589,22 @@ function UniverseMap(props: {
         </div>
       )}
       <div className="mt-2 border-t border-[var(--border)] pt-2 text-[11px] text-[var(--dim)]" aria-label="飛行路徑圖例">
-        <span className="font-bold text-[var(--text)]">飛行路徑：</span>
-        <span className="ml-1 text-[#a0beff]">- - 原定航線</span>
-        <span className="ml-2 text-[var(--accent)]">— 實際路徑</span>
-        <span className="ml-2 text-[var(--orange)]">— 偏航段</span>
+        <span className="font-bold text-[var(--accent)]">— 綠色目標航線（預設只顯示這條）</span>
+        {showPath ? (
+          <>
+            <span className="ml-2 text-[var(--orange)]">— 偏航紀錄段</span>
+            <span className="ml-2 text-[#a0beff]">- - 過去原定航線</span>
+            <span className="ml-2 text-[var(--gold)]">- - 預測方向（火箭前方一小段）</span>
+            <span className="ml-2">點紀錄標記看偏航原因；再點火箭或空白回到只看綠線。</span>
+          </>
+        ) : (
+          <span className="ml-2">點火箭顯示偏航紀錄線與預測方向；點其他 icon 看資訊，再點一次關閉。</span>
+        )}
         <span className="ml-2">🎁 寶物點（座艙搖桿偏航取得）</span>
-        <span className="ml-2">點路徑標記（探險／寶物／黑洞／求救／英雄）看紀錄與偏航原因。</span>
         {(state.deviationCount ?? 0) > 0 && <span className="ml-2">已偏航 {state.deviationCount} 次</span>}
         {(state.treasureCollectedCount ?? 0) > 0 && <span className="ml-2">已取得寶物 {state.treasureCollectedCount} 件</span>}
       </div>
       </div>
-      )}
-      {mapNotice && (
-        <p className="mt-2 rounded border-2 border-[var(--gold)] bg-[var(--surface2)] px-3 py-2 text-sm font-bold" role="status">
-          {mapNotice}
-        </p>
-      )}
-      {selectedPath && (
-        <div className="mt-2 rounded border-2 border-[var(--gold)] bg-[var(--surface2)] px-3 py-2 text-sm" role="status" aria-label="飛行路徑標記紀錄">
-          <p className="font-bold">
-            {selectedPath.label}
-            {selectedPath.at ? <span className="ml-2 text-xs font-normal text-[var(--dim)]">{fmtDateTime(selectedPath.at)}</span> : null}
-            <span className="ml-2 text-xs font-normal text-[var(--gold)]">
-              {selectedPath.segment === "deviation" ? "偏航段" : selectedPath.segment === "planned" ? "原定航線" : "實際路徑"}
-            </span>
-          </p>
-          <p className="mt-0.5">{selectedPath.detail}</p>
-          <button type="button" className="block-btn mt-1 bg-[var(--bg)] px-2.5 py-1 text-xs" onClick={() => setSelectedPathId(null)}>
-            關閉紀錄
-          </button>
-        </div>
       )}
     </div>
   );
@@ -1468,7 +1753,7 @@ function UniverseMap(props: {
           ref={canvasRef}
           style={{ width: size.w, height: size.h, touchAction: "none" }}
           className="pixelated block cursor-grab touch-none select-none overscroll-none active:cursor-grabbing"
-          aria-label={`宇宙地圖：${L.name}，可拖曳平移、滾輪或雙指縮放，點火箭或行星選取查看`}
+          aria-label={`宇宙地圖：${L.name}，預設只顯示綠色目標航線，點火箭顯示偏航紀錄與預測方向，點其他圖示看資訊，再點一次關閉，可拖曳平移、滾輪或雙指縮放`}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
@@ -1477,15 +1762,69 @@ function UniverseMap(props: {
             dragInfo.current.pinchDist = 0;
           }}
         />
-        <div className="pointer-events-none absolute left-2 top-2 rounded bg-black/60 px-2 py-1 text-xs">
+        <div className="pointer-events-none absolute left-2 top-2 max-w-[calc(100%-16px)] rounded bg-black/60 px-2 py-1 text-xs">
           <span className="pixel-font font-bold text-[var(--gold)]">第 {layer + 1}/9 層・{L.name}</span>
-          <span className="ml-2 text-[var(--dim)]">尺度 {L.scale}・整合地圖：飛行路徑＋已探險清單，未探險星球只顯示剪影</span>
+          <span className="ml-2 text-[var(--dim)]">
+            尺度 {L.scale}・<span className="font-bold text-[var(--accent)]">綠線＝目標航線</span>
+            {showPath ? "・偏航紀錄＋預測方向顯示中" : "・點火箭看偏航／預測，點 icon 看資訊"}
+          </span>
         </div>
         {follow && (
           <div className="pointer-events-none absolute bottom-2 right-2 rounded bg-black/60 px-2 py-1 text-xs font-bold text-[var(--accent)]">
             ◎ 跟隨火箭中
           </div>
         )}
+        {mapInfo && mapInfoPos && (() => {
+          const bubbleW = Math.min(280, size.w - 16);
+          const left = Math.min(Math.max(mapInfoPos.x - bubbleW / 2, 8), Math.max(8, size.w - bubbleW - 8));
+          const above = mapInfoPos.y > size.h * 0.45;
+          return (
+            <div
+              role="status"
+              aria-label={`${mapInfo.title}資訊`}
+              className="absolute z-10 rounded border-2 border-[var(--gold)] bg-[rgba(10,16,34,0.97)] p-2.5 shadow-[0_4px_0_rgba(0,0,0,0.55)]"
+              style={{
+                width: bubbleW,
+                left,
+                top: above ? mapInfoPos.y - 36 : mapInfoPos.y + 36,
+                transform: above ? "translateY(-100%)" : undefined,
+                maxHeight: size.h - 16,
+                overflowY: "auto",
+              }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
+              onTouchEnd={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start gap-2">
+                <p className="min-w-0 flex-1 text-sm font-bold text-[var(--gold)]">{mapInfo.title}</p>
+                <button
+                  type="button"
+                  aria-label="關閉地圖資訊"
+                  className="block-btn shrink-0 bg-[var(--bg)] px-2 py-0.5 text-xs"
+                  onClick={closeMapInfo}
+                >
+                  ✕ 關閉
+                </button>
+              </div>
+              {mapInfo.lines.map((line, i) => (
+                <p key={i} className="mt-1 text-xs leading-relaxed text-[var(--text)]">{line}</p>
+              ))}
+              {mapInfo.zoomPlanetId && (
+                <button
+                  type="button"
+                  aria-label={`放大查看${mapInfo.title}地表`}
+                  className="block-btn mt-2 bg-[var(--gold)] px-2.5 py-1 text-xs text-black"
+                  onClick={() => {
+                    setPlanetFocus(mapInfo.zoomPlanetId!);
+                    setMapInfoKey(null);
+                  }}
+                >
+                  🔍 放大看地表
+                </button>
+              )}
+            </div>
+          );
+        })()}
       </div>
       <div className="mt-2 flex flex-wrap gap-2">
         <button type="button" className="block-btn bg-[var(--orange)] px-3 py-1.5 text-sm text-black" onClick={locateRocket}>
@@ -1502,10 +1841,22 @@ function UniverseMap(props: {
         >
           跟隨火箭：{follow ? "開" : "關"}
         </button>
-        <button type="button" className="block-btn bg-[var(--surface2)] px-3 py-1.5 text-sm" onClick={onSelectRocket}>
-          🚀 選取火箭
+        <button
+          type="button"
+          aria-pressed={showPath}
+          aria-label={showPath ? "關閉偏航紀錄與預測方向，回到只看綠色航線" : "顯示偏航紀錄與預測方向"}
+          className={`block-btn px-3 py-1.5 text-sm ${showPath ? "bg-[var(--gold)] text-black" : "bg-[var(--surface2)]"}`}
+          onClick={() => {
+            if (showPath) closeMapInfo();
+            else {
+              setMapInfoKey("rocket");
+              onSelectRocket();
+            }
+          }}
+        >
+          {showPath ? "🚀 關閉偏航紀錄" : "🚀 偏航紀錄／預測方向"}
         </button>
-        <span className="self-center text-xs text-[var(--dim)]">點火箭選取；已探險星球點開看地表，未探險只有剪影；點路徑標記回顧旅行</span>
+        <span className="self-center text-xs text-[var(--dim)]">預設只看綠色目標航線；點火箭看偏航紀錄與前方預測，點星球／寶物／黑洞等 icon 看資訊，再點一次關閉</span>
       </div>
       <div className="mt-2 flex items-center gap-2">
         <button
@@ -1668,6 +2019,29 @@ export function App() {
   const [launchNow, setLaunchNow] = useState(0);
   const [confirmReset, setConfirmReset] = useState(false);
   const [planetFocus, setPlanetFocus] = useState<string | null>(null);
+  const [selectedCrewName, setSelectedCrewName] = useState<string | null>(null);
+  // Floating small Earth-photo card for the star-crew list below: first
+  // tap pops the small photo, tapping it opens the full file above.
+  const [crewFloatName, setCrewFloatName] = useState<string | null>(null);
+  // Tap anywhere else (not the float, not a crew row) closes the float;
+  // tapping another crew row swaps it via tapCrew below.
+  useEffect(() => {
+    if (!crewFloatName) return;
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("[data-crew-float], [data-crew-tap]")) return;
+      setCrewFloatName(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setCrewFloatName(null);
+    };
+    document.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [crewFloatName]);
 
   // Auto-finish the launch animation at its deadline. Three independent
   // paths, all comparing Date.now() against the start timestamp: a render
@@ -1731,7 +2105,7 @@ export function App() {
   const catalog = data?.catalog;
 
   const engine = catalog?.engines.find((e) => e.id === state?.engineId);
-  const heroFx = state ? heroFactors(state) : null;
+  const heroFx = state && catalog ? heroFactors(state, catalog) : null;
   const effectiveSpeedKmS = engine ? engine.speedKmS * (heroFx?.speedFactor ?? 1) : 0;
   const traveledKm = useMemo(() => {
     if (!state?.leg || !engine) return 0;
@@ -1958,6 +2332,39 @@ export function App() {
     </>
   );
 
+  // Star-crew list tap: first tap pops the floating small Earth photo,
+  // tapping the same crew again closes it (or closes the full file if
+  // that is open), tapping another crew swaps the float to them.
+  const tapCrew = (name: string) => {
+    if (crewFloatName === name) {
+      setCrewFloatName(null);
+      return;
+    }
+    if (!crewFloatName && selectedCrewName === name) {
+      setSelectedCrewName(null);
+      return;
+    }
+    setSelectedCrewName(null);
+    setCrewFloatName(name);
+  };
+  const openCrewProfile = (name: string) => {
+    setCrewFloatName(null);
+    setSelectedCrewName(name);
+    // The full file renders under the crew list; bring it into view.
+    window.setTimeout(() => {
+      document.getElementById("crew-profile-card")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 60);
+  };
+  const crewFloat = crewFloatName ? state.crew.find((c) => c.name === crewFloatName) : undefined;
+  const crewFloatEl = crewFloat ? (
+    <CrewPhotoFloat
+      key={crewFloat.name}
+      crew={crewFloat}
+      onOpenProfile={() => openCrewProfile(crewFloat.name)}
+      onClose={() => setCrewFloatName(null)}
+    />
+  ) : null;
+
   // Read-only progress view for friends (e.g. shared through a Pinggy
   // link): same server state, auto-refreshing, but no controls whatsoever.
   if (spectator) {
@@ -1967,6 +2374,7 @@ export function App() {
       <div className="min-h-screen bg-[var(--bg)] pb-safe text-[var(--text)]" {...swipeHandlers}>
         <SafeAreaTopScrim backgroundColor="var(--bg)" />
         {edgeButtons}
+        {crewFloatEl}
         <main className="mx-auto max-w-3xl px-3 pb-10 pt-3 sm:px-4">
           <div className="block-panel flex flex-col gap-2 px-2.5 py-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4 sm:gap-y-2 sm:px-3">
             <div className="flex items-center gap-2 sm:contents">
@@ -2016,7 +2424,7 @@ export function App() {
                 fetchedAt={query.dataUpdatedAt} crewOs={data?.crewOs ?? []} readOnly
               />
               <section aria-label="船員 OS 近期對話" className="block-panel mt-3 p-3">
-                <CrewOsPanel entries={data?.crewOs ?? []} />
+                <CrewOsPanel entries={data?.crewOs ?? []} state={state} catalog={catalog} />
               </section>
               {data && (
                 <FuelPanel state={state} catalog={catalog} fuelInfo={data.fuelInfo} nowMs={nowMs} fetchedAt={query.dataUpdatedAt} readOnly />
@@ -2072,7 +2480,7 @@ export function App() {
               onClearSelection={() => setSelected(null)}
               planetFocus={planetFocus} setPlanetFocus={setPlanetFocus} readOnly
             />
-            <p className="mt-1 text-xs text-[var(--dim)]">觀看模式可看飛行路徑、已探險清單與寶物點，但不能操作搖桿或航向。</p>
+            <p className="mt-1 text-xs text-[var(--dim)]">觀看模式地圖預設只看綠色目標航線，可點火箭看偏航紀錄與預測方向、點 icon 看資訊（再點關閉），但不能操作搖桿或航向。</p>
           </section>
           {data && <FuelSummary state={state} catalog={catalog} fuelInfo={data.fuelInfo} />}
           <section aria-label="船員與船體" className="block-panel mt-3 p-3">
@@ -2080,11 +2488,38 @@ export function App() {
             <p className="mt-1 text-sm text-[var(--dim)]">
               船體完整度 {Math.round(state.hull)}%・平均健康 {Math.round(avgHealth)}%・平均心情 {Math.round(avgMorale)}%・溫室種植中 {planted} 格
             </p>
-            <ul className="mt-2 grid gap-1 text-sm sm:grid-cols-2">
+            <ul className="mt-2 grid gap-2 text-sm sm:grid-cols-2">
               {state.crew.map((c) => (
-                <li key={c.name} className={c.alive === false ? "opacity-70 grayscale" : undefined}>
-                  {c.alive === false ? "🕯" : "🧑‍🚀"} {c.name}（{c.role}）
-                  {c.alive === false ? `・已過世（${c.deathCause ?? "紀念"}）` : `・健康 ${Math.round(c.health)}%・心情 ${Math.round(c.morale)}%`}
+                <li key={c.starId ?? c.name}>
+                  <button
+                    type="button"
+                    data-crew-tap
+                    aria-label={`查看${c.name}地球小照片`}
+                    aria-expanded={crewFloatName === c.name || selectedCrewName === c.name}
+                    className="flex w-full items-start gap-2 rounded border-2 border-[var(--border)] bg-[var(--surface2)] p-2 text-left"
+                    onClick={() => tapCrew(c.name)}
+                  >
+                    <CrewAvatar crew={c} size={44} dead={c.alive === false} />
+                    <span className="min-w-0">
+                      <span className="block font-bold">
+                        {crewNickname(c)}
+                        {c.starName && c.starName !== crewNickname(c) && (
+                          <span className="ml-1.5 font-normal text-[var(--dim)]">· {c.starName}</span>
+                        )}{" "}
+                        <span className="text-[var(--gold)]">{c.role}</span>
+                        {c.alive === false ? " 🕯" : ""}
+                      </span>
+                      <span className="block text-xs text-[var(--dim)]">
+                        {c.age ?? "—"} 歲・{(c.personality ?? []).join("、")}
+                      </span>
+                      <span className="mt-0.5 block">
+                        <CrewSkillChips crew={c} catalog={catalog} compact />
+                      </span>
+                      <span className="block text-xs text-[var(--dim)]">
+                        {c.alive === false ? `已過世（${c.deathCause ?? "紀念"}）・點看紀念小照片` : `健康 ${Math.round(c.health)}%・心情 ${Math.round(c.morale)}%・點一下跳出地球小照片`}
+                      </span>
+                    </span>
+                  </button>
                 </li>
               ))}
               {state.pets.map((pet) => (
@@ -2094,6 +2529,15 @@ export function App() {
                 <li key={`${h.heroId}-${h.joinedAt}`}>🦸 {heroName(h.heroId)}（臨時船員，來自{h.sourceName}）</li>
               ))}
             </ul>
+            {selectedCrewName && (() => {
+              const crew = state.crew.find((c) => c.name === selectedCrewName);
+              return crew ? (
+                <div className="mt-2" id="crew-profile-card">
+                  <CrewProfileCard crew={crew} catalog={catalog} activity="在船上值勤" onClose={() => setSelectedCrewName(null)} />
+                </div>
+              ) : null;
+            })()}
+            <TeamSkillSummary state={state} catalog={catalog} />
           </section>
           <section aria-label="物資存量" className="block-panel mt-3 p-3">
             <h2 className="pixel-font font-bold">📦 物資存量</h2>
@@ -2124,7 +2568,7 @@ export function App() {
             {state.earthNews.length === 0 && <p className="mt-1 text-[var(--dim)]">等待地球新聞傳輸中……</p>}
           </section>
           <section aria-label="船員 OS 近期對話" className="block-panel mt-3 p-3">
-            <CrewOsPanel entries={data?.crewOs ?? []} />
+            <CrewOsPanel entries={data?.crewOs ?? []} state={state} catalog={catalog} />
           </section>
           {data && <MissionLog commits={data.commits} />}
           </div>
@@ -2141,6 +2585,7 @@ export function App() {
     <div className="min-h-screen bg-[var(--bg)] pb-safe text-[var(--text)]" {...swipeHandlers}>
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
       {edgeButtons}
+      {crewFloatEl}
       {showLaunch && (
         <div className="fixed inset-0 z-50 flex flex-col items-center overflow-hidden bg-[#05081a]" role="status" aria-label="火箭發射動畫">
           <p className="pixel-font mt-10 px-4 text-center text-2xl font-bold text-[var(--gold)]">台北發射場・升空！</p>
@@ -2555,8 +3000,12 @@ export function App() {
             </div>
 
             <h3 className="pixel-font mt-3 font-bold">
-              船員（存活 {aliveCrewList.length} 人{state.crew.length > aliveCrewList.length ? `・已過世 ${state.crew.length - aliveCrewList.length} 人` : ""}）・飛船「{state.shipName}」第 {state.shipGeneration} 代
+              ⭐ 船員（存活 {aliveCrewList.length} 人{state.crew.length > aliveCrewList.length ? `・已過世 ${state.crew.length - aliveCrewList.length} 人` : ""}）・飛船「{state.shipName}」第 {state.shipGeneration} 代
             </h3>
+            <p className="mt-0.5 text-xs text-[var(--dim)]">
+              船員以原暱稱為主名（與任務日誌一致），旁邊放明星原名，圖示是好萊塢＋台灣／中國／韓國／日本／K-pop 明星風格自繪方塊卡通；點下方船員先跳出浮動的地球小照片（全臉），再點小照片開完整檔案（年紀、個性、口頭禪與專業技能），點其他地方或再點一次關閉。
+            </p>
+            <TeamSkillSummary state={state} catalog={catalog} />
             {state.pets.length > 0 && (
               <p className="mt-1 text-sm">
                 船上寵物：{state.pets.map((pet) => `${pet.icon} ${pet.name}（${pet.species}，來自${pet.sourceName}，提升船員心情）`).join("・")}
@@ -2568,31 +3017,66 @@ export function App() {
                 const activity = ACTIVITIES[(Math.floor(nowMs / 3600000) + i * 3) % ACTIVITIES.length];
                 const status = dead ? "已過世・永遠懷念" : c.health < 50 ? "⚠ 健康警戒" : c.morale < 40 ? "心情低落，需要休息" : c.health < 75 ? "略有疲勞" : "狀態良好";
                 return (
-                  <div key={`${c.name}-${i}`} className={`rounded border-2 bg-[var(--surface2)] p-2 ${dead ? "border-[var(--dim)] opacity-80" : "border-[var(--border)]"}`}>
-                    <p className={`font-bold ${dead ? "grayscale" : ""}`}>
-                      <span className="mr-1 inline-block text-2xl" aria-hidden>{dead ? "🕯" : "🧑‍🚀"}</span>
-                      {c.name} <span className="text-sm text-[var(--gold)]">{c.role}</span>
-                      {dead && <span className="ml-2 rounded border border-[var(--dim)] px-1.5 py-0.5 text-[11px] text-[var(--dim)]">黑白紀念照片</span>}
-                    </p>
-                    <p className="text-xs text-[var(--dim)]">
+                  <button
+                    type="button"
+                    key={`${c.starId ?? c.name}-${i}`}
+                    data-crew-tap
+                    aria-label={`查看${c.name}地球小照片`}
+                    aria-expanded={crewFloatName === c.name || selectedCrewName === c.name}
+                    onClick={() => tapCrew(c.name)}
+                    className={`rounded border-2 bg-[var(--surface2)] p-2 text-left ${dead ? "border-[var(--dim)] opacity-80" : "border-[var(--border)]"}`}
+                  >
+                    <span className="flex items-start gap-2">
+                      <CrewAvatar crew={c} size={48} dead={dead} />
+                      <span className="min-w-0">
+                        <span className="block font-bold leading-snug">
+                          {crewNickname(c)}
+                          {c.starName && c.starName !== crewNickname(c) && (
+                            <span className="ml-1.5 text-sm font-normal text-[var(--dim)]">· {c.starName}</span>
+                          )}{" "}
+                          <span className="text-sm text-[var(--gold)]">{c.role}</span>
+                          {dead && <span className="ml-1 rounded border border-[var(--dim)] px-1.5 py-0.5 text-[11px] text-[var(--dim)]">🕯 黑白紀念照片</span>}
+                        </span>
+                        <span className="block text-xs text-[var(--dim)]">
+                          {c.age ?? "—"} 歲・{(c.personality ?? []).join("、")}
+                        </span>
+                        <span className="mt-1 block"><CrewSkillChips crew={c} catalog={catalog} compact /></span>
+                      </span>
+                    </span>
+                    <span className="mt-1 block text-xs text-[var(--dim)]">
                       {dead
                         ? `${c.deathCause ?? "已過世"}${c.diedAt ? `・${fmtDateTime(c.diedAt)}` : ""}・${status}`
-                        : `正在${activity}・${status}`}
-                    </p>
+                        : `正在${activity}・${status}・點一下跳出地球小照片`}
+                    </span>
                     <p className="mt-1 flex justify-between text-xs"><span>健康</span><span className="pixel-font font-bold">{Math.round(c.health)}%</span></p>
                     <div className="h-3 overflow-hidden rounded border-2 border-black bg-[var(--bg)]" role="progressbar" aria-valuenow={Math.round(c.health)} aria-valuemax={100} aria-label={`${c.name}健康`}>
                       <div className="h-full" style={{ width: `${c.health}%`, background: c.health > 50 ? "var(--accent)" : "var(--red)" }} />
                     </div>
                     <p className="mt-1 flex justify-between text-xs"><span>心情</span><span className="pixel-font font-bold">{Math.round(c.morale)}%</span></p>
-                    <div className="h-3 overflow-hidden rounded border-2 border-black bg-[var(--bg)]" role="progressbar" aria-valuenow={Math.round(c.morale)} aria-valuemax={100} aria-label={`${c.name}心情`}>
-                      <div className="h-full bg-[var(--gold)]" style={{ width: `${c.morale}%` }} />
-                    </div>
-                  </div>
+                    <span className="block h-3 overflow-hidden rounded border-2 border-black bg-[var(--bg)]" role="progressbar" aria-valuenow={Math.round(c.morale)} aria-valuemax={100} aria-label={`${c.name}心情`}>
+                      <span className="block h-full bg-[var(--gold)]" style={{ width: `${c.morale}%` }} />
+                    </span>
+                  </button>
                 );
               })}
             </div>
+            {selectedCrewName && (() => {
+              const crew = state.crew.find((c) => c.name === selectedCrewName);
+              if (!crew) return null;
+              const idx = state.crew.indexOf(crew);
+              return (
+                <div className="mt-2" id="crew-profile-card">
+                  <CrewProfileCard
+                    crew={crew}
+                    catalog={catalog}
+                    activity={crew.alive === false ? "已過世・永遠懷念" : ACTIVITIES[(Math.floor(nowMs / 3600000) + idx * 3) % ACTIVITIES.length]}
+                    onClose={() => setSelectedCrewName(null)}
+                  />
+                </div>
+              );
+            })()}
 
-            <CrewOsPanel entries={data?.crewOs ?? []} />
+            <CrewOsPanel entries={data?.crewOs ?? []} state={state} catalog={catalog} />
 
             <h3 className="pixel-font mt-3 font-bold">
               🦸 臨時船員・復仇者英雄（{state.temporaryCrew.length}/{catalog.maxTemporaryCrew}）
@@ -2733,9 +3217,10 @@ export function App() {
 
         {state.phase === "prelaunch" ? (
           <section aria-label="出發準備" className="block-panel mt-3 p-3 sm:p-4">
-            <h2 className="pixel-font text-lg font-bold">🧑‍🚀 出發準備：台北 → 月球 → 火星 → 黃帶區</h2>
+            <h2 className="pixel-font text-lg font-bold">⭐ 出發準備：台北 → 月球 → 火星 → 黃帶區</h2>
             <p className="mt-1 text-sm text-[var(--dim)]">
               選船員、引擎與物資，總重上限 {catalog.weightLimitKg.toLocaleString()} kg（含船員每人 {catalog.crewWeightKg} kg）。
+              每位船員會對應一位好萊塢／亞洲明星風格檔案（自繪方塊卡通圖示、年紀、個性與專業技能）；你輸入的暱稱是主名（與任務日誌一致），明星原名放旁邊。
             </p>
 
             <h3 className="pixel-font mt-4 font-bold">船員人數（2–8 人）</h3>
@@ -2749,19 +3234,54 @@ export function App() {
               </button>
             </div>
             <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-              {Array.from({ length: crewCount }, (_, i) => (
-                <label key={i} className="flex items-center gap-2 rounded border-2 border-[var(--border)] bg-[var(--surface2)] px-2 py-1.5 text-sm">
-                  <span className="shrink-0 font-bold text-[var(--gold)]">{catalog.roles[i]}</span>
-                  <input
-                    aria-label={`${catalog.roles[i]}姓名`}
-                    disabled={false}
-                    maxLength={20}
-                    value={names[i] ?? ""}
-                    onChange={(e) => setNames((ns) => ns.map((n, j) => (j === i ? e.target.value : n)))}
-                    className="min-w-0 flex-1 rounded bg-[var(--bg)] px-2 py-1"
-                  />
-                </label>
-              ))}
+              {Array.from({ length: crewCount }, (_, i) => {
+                const role = catalog.roles[i] ?? "科學家";
+                const usedBefore = Array.from({ length: i }, (_, j) => {
+                  const r = catalog.roles[j] ?? "科學家";
+                  return catalog.starCrewPool.filter((x) => x.preferredRole === r)[
+                    Array.from({ length: j }, (_, k) => catalog.roles[k]).filter((x) => x === r).length
+                  ]?.id;
+                });
+                const profile = catalog.starCrewPool.find(
+                  (x) => x.preferredRole === role && !usedBefore.includes(x.id),
+                ) ?? catalog.starCrewPool.find((x) => !usedBefore.includes(x.id));
+                const mainSkill = profile?.skills[0]
+                  ? catalog.crewSkills.find((x) => x.id === profile.skills[0]?.id)
+                  : undefined;
+                return (
+                  <div key={i} className="rounded border-2 border-[var(--border)] bg-[var(--surface2)] px-2 py-2 text-sm">
+                    <div className="flex items-center gap-2">
+                      {profile && <CrewAvatar profile={profile} size={44} />}
+                      <span className="min-w-0">
+                        <span className="block font-bold leading-snug">
+                          {(names[i] ?? "").trim() || DEFAULT_NAMES[i] || `船員${i + 1}`}
+                          {profile?.starName && (
+                            <span className="ml-1.5 font-normal text-[var(--dim)]">· {profile.starName}</span>
+                          )}{" "}
+                          <span className="text-[var(--gold)]">{role}</span>
+                        </span>
+                        <span className="block text-xs text-[var(--dim)]">
+                          {profile?.age} 歲・{profile?.personality.join("、")}
+                        </span>
+                        <span className="block text-xs text-[var(--accent)]">
+                          {mainSkill?.icon} {mainSkill?.name}（主技能）
+                        </span>
+                      </span>
+                    </div>
+                    <label className="mt-2 flex items-center gap-2">
+                      <span className="shrink-0 text-xs font-bold text-[var(--gold)]">暱稱</span>
+                      <input
+                        aria-label={`${role}暱稱（主名）`}
+                        disabled={false}
+                        maxLength={20}
+                        value={names[i] ?? ""}
+                        onChange={(e) => setNames((ns) => ns.map((n, j) => (j === i ? e.target.value : n)))}
+                        className="min-w-0 flex-1 rounded bg-[var(--bg)] px-2 py-1"
+                      />
+                    </label>
+                  </div>
+                );
+              })}
             </div>
 
             <h3 className="pixel-font mt-4 font-bold">引擎（決定航行時間）</h3>
@@ -2973,23 +3493,15 @@ export function App() {
                     </button>
                     <button
                       type="button"
-                      disabled={simpleMut.isPending}
-                      className="block-btn bg-[var(--surface2)] px-4 py-2"
-                      onClick={() => run(async () => await api.scanPlanet({}))}
-                    >
-                      🔭 AI 掃描新行星
-                    </button>
-                    <button
-                      type="button"
                       disabled={state.hull >= 100}
                       className="block-btn bg-[var(--surface2)] px-4 py-2"
                       onClick={() => run(async () => await api.repair({}))}
                     >
-                      🔧 維修船體（零件 -{state.temporaryCrew.some((h) => h.heroId === "thor") ? "5，雷神協助 +30%" : "10"}）
+                      🔧 維修船體（零件 -{Math.max(3, Math.round((state.temporaryCrew.some((h) => h.heroId === "thor") ? 5 : 10) * (1 - crewSkillEffects(state, catalog).repairBonus)))}，維修技能{state.temporaryCrew.some((h) => h.heroId === "thor") ? "＋雷神協助" : ""}）
                     </button>
                   </div>
                   <p className="mt-2 text-xs text-[var(--dim)]">
-                    掃描發現的行星會直接加入上方地圖的「已探險清單」（隨機風格：海洋／冰封／沙漠／七彩礦物／熔岩／森林／氣態巨行星／水晶／毒霧等），點清單可放大看地表。
+                    🔭「AI 掃描新行星」已與下方「AI 掃描與附近探測・探險任務」整合為同一項：按一次掃描同時發現新行星（隨機風格：海洋／冰封／沙漠／七彩礦物／熔岩／森林／氣態巨行星／水晶／毒霧等，直接加入上方地圖的「已探險清單」，點清單可放大看地表）＋列出附近可探險天體，耗電力 {crewSkillEffects(state, catalog).scanPowerCost}（通訊技能折抵）、冷卻 15 分鐘。
                     目前已探險 {state.exploredBodies.length} 個天體。
                   </p>
                 </section>
@@ -3005,7 +3517,7 @@ export function App() {
                       );
                       const costText = Object.entries(effCost)
                         .map(([k, v]) => `${ELEMENT_LABELS[k] ?? RESOURCE_LABELS[k] ?? k} ${v}`)
-                        .join("＋") + (discount > 0 ? "（黑豹 -25%）" : "");
+                        .join("＋") + (discount > 0 ? `（黑豹與研究技能 -${Math.round(discount * 100)}%）` : "");
                       const affordable = Object.entries(effCost).every(
                         ([k, v]) => (state.resources[k] ?? 0) + (state.elements[k] ?? 0) >= v,
                       );
@@ -3079,7 +3591,7 @@ export function App() {
         )}
 
         <p className="mt-4 text-center text-xs text-[var(--dim)]">
-          單一任務線存在伺服器端：重開、換裝置都是同一進度，離線期間依真實時間與倍率繼續推進。目前全開放控制，開啟即可操控；向左滑進休息室看船員生活、英雄與植物，向右推進座艙用十字準星瞄準武器。地圖整合飛行路徑（原定虛線／實際實線／偏航橘線）與已探險清單，未探險星球只顯示剪影；座艙搖桿可偏航取得寶物，武器光束可換色蓄力發射；黑洞從旁經過可繞行、加速逃離或靠近觀測，逾時自動繞過；探險數迴答對跳成功提示領獎、可付物資看答案；物資危機可按 SOS 求救，地球救援船（速度依世界經濟）與基地物資艙競速抵達。
+          單一任務線存在伺服器端：重開、換裝置都是同一進度，離線期間依真實時間與倍率繼續推進。目前全開放控制，開啟即可操控；向左滑進休息室看船員生活、英雄與植物，向右推進座艙用十字準星瞄準武器。地圖預設只顯示綠色目標航線，點火箭才顯示偏航紀錄線（偏航橘線／過去原定藍虛線／事件標記）與火箭前方一小段金色預測方向，點其他 icon（星球／寶物／黑洞／基地／救援）跳出單一資訊泡泡、再點關閉，已探險清單與未探險剪影不變；座艙搖桿可偏航取得寶物，武器光束顏色依選擇的武器與研發進度自動換色、蓄力發射；黑洞從旁經過可繞行、加速逃離或靠近觀測，逾時自動繞過；探險數迴答對跳成功提示領獎、可付物資看答案；物資危機可按 SOS 求救，地球救援船（速度依世界經濟）與基地物資艙競速抵達。
         </p>
       </main>
     </div>

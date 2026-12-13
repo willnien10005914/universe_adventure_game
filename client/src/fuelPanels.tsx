@@ -8,6 +8,7 @@ import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import { friendlyError } from "./errorText";
+import { crewSkillEffects } from "./crewProfiles";
 
 type Data = ApiResponse<typeof api, "getState">;
 type State = Data["state"];
@@ -134,6 +135,7 @@ export function FuelPanel(props: {
   const crewSecNow = state.crewGameSec + Math.max(0, (nowMs - fetchedAt) / 1000) * state.speed;
   const refineLeftHours = refining ? Math.max(0, (refining.readyAtCrewSec - crewSecNow) / 3600) : 0;
   const refinery = state.tech.includes("fuelRefinery");
+  const refiningFx = crewSkillEffects(state, catalog);
 
   return (
     <section aria-label="飛船燃料與資源總覽" className="block-panel mt-3 p-3">
@@ -226,6 +228,7 @@ export function FuelPanel(props: {
         <p className="mt-1 text-sm text-[var(--dim)]">
           選配方開始精煉（一次一批爐，依船員遊戲時間完成）。
           {refinery ? "燃料精煉廠生效：產量 +40%、時間減半。" : "研發「燃料精煉廠」可讓產量 +40%、時間減半。"}
+          {refiningFx.refiningYield > 0 && `船員精煉技能：產量 +${Math.round(refiningFx.refiningYield * 100)}%、時間 -${Math.round(refiningFx.refiningTimeDiscount * 100)}%。`}
           {state.tech.includes("recycler") ? "高效回收系統生效：廢棄物產甲烷提升。" : ""}
         </p>
       )}
@@ -235,11 +238,11 @@ export function FuelPanel(props: {
             const outputs = Object.entries(recipe.outputs).map(([k, v]) => {
               let per = v;
               if (recipe.id === "wasteToMethane" && k === "methane" && state.tech.includes("recycler")) per = 5;
-              return `${kindName(k)} +${fmt(per * batches * (refinery ? 1.4 : 1))}`;
+              return `${kindName(k)} +${fmt(per * batches * (refinery ? 1.4 : 1) * (1 + refiningFx.refiningYield))}`;
             }).join("、");
             const inputs = Object.entries(recipe.inputs)
               .map(([k, v]) => `${kindName(k)} ${v * batches}`).join("＋");
-            return { inputs, outputs, hours: (recipe.hours * batches) / (refinery ? 2 : 1) };
+            return { inputs, outputs, hours: ((recipe.hours * batches) / (refinery ? 2 : 1)) * (1 - refiningFx.refiningTimeDiscount) };
           };
           const canAfford = (batches: number) =>
             Object.entries(recipe.inputs).every(([k, v]) => stockOf(state, catalog, k) >= v * batches);

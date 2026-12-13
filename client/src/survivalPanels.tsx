@@ -301,6 +301,14 @@ export function drawPlanet(
 export function SurvivalPanel(props: { state: State; catalog: Catalog; nowMs: number }) {
   const { state, nowMs } = props;
   const [notice, setNotice] = useState("");
+  const [newsOpen, setNewsOpen] = useState<boolean>(() => {
+    try { return window.localStorage.getItem("earth-news-open") !== "0"; } catch { return true; }
+  });
+  const toggleNews = () =>
+    setNewsOpen((open) => {
+      try { window.localStorage.setItem("earth-news-open", open ? "0" : "1"); } catch { /* private mode */ }
+      return !open;
+    });
   const queryClient = useQueryClient();
   const mut = useMutation({
     mutationFn: async (fn: () => Promise<{ message: string }>) => await fn(),
@@ -334,7 +342,7 @@ export function SurvivalPanel(props: { state: State; catalog: Catalog; nowMs: nu
   const factor = economy ? Math.min(1.8, Math.max(0.5, economy.index / 100)) : 1;
   const baseTask = state.explorationTasks.find((t) => t.status === "active" || t.status === "offered");
   const canBaseHere = state.phase === "arrived" && state.currentId !== "earth";
-  const news = [...state.earthNews].sort((a, b) => b.receivedAt - a.receivedAt).slice(0, 4);
+  const news = [...state.earthNews].sort((a, b) => b.receivedAt - a.receivedAt).slice(0, 12);
 
   return (
     <section aria-label="生存、求救救援、基地與地球新聞" className="block-panel mt-3 p-3">
@@ -499,42 +507,68 @@ export function SurvivalPanel(props: { state: State; catalog: Catalog; nowMs: nu
         </div>
 
         <div className="rounded border-2 border-[var(--border)] bg-[var(--surface2)] p-3" aria-label="地球新聞與世界經濟">
-          <h3 className="pixel-font font-bold">📡 地球傳輸：世界新聞與經濟</h3>
-          {economy ? (
-            <p className="mt-1 text-sm">
-              <span className="pixel-font font-bold text-[var(--gold)]">
-                {economy.date} 世界經濟指數 {economy.index}
-              </span>
-              （救援船速度 ×{factor.toFixed(2)}）・{economy.summary}
-              <span className="block text-xs text-[var(--dim)]">接收於 {fmtClock(economy.updatedAt)}（台北時間）</span>
-            </p>
-          ) : (
+          <div className="flex items-center gap-2">
+            <h3 className="pixel-font min-w-0 flex-1 text-[15px] font-bold whitespace-nowrap sm:text-base">📡 地球傳輸：世界新聞與經濟</h3>
+            <button
+              type="button"
+              aria-expanded={newsOpen}
+              aria-label={newsOpen ? "收合地球新聞與世界經濟" : "展開地球新聞與世界經濟"}
+              className="block-btn shrink-0 bg-[var(--bg)] px-3 py-1 text-sm"
+              onClick={toggleNews}
+            >
+              {newsOpen ? "▲ 收合" : "▼ 展開"}
+            </button>
+          </div>
+          {!newsOpen && (
             <p className="mt-1 text-sm text-[var(--dim)]">
-              等待地球傳輸中……每日世界經濟指數與 1–2 篇重要新聞（有趣或災難）會傳送到火箭，
-              影響地球救援船速度，船員也會在船員 OS 裡討論新聞。
+              {economy
+                ? `${economy.date} 世界經濟指數 ${economy.index}（救援船速度 ×${factor.toFixed(2)}）・已收到 ${news.length} 篇新聞，點「展開」上下捲動查看。`
+                : "等待地球傳輸中……點「展開」查看。"}
             </p>
           )}
-          {news.length === 0 ? (
-            <p className="mt-2 rounded border-2 border-dashed border-[var(--border)] px-2 py-2 text-sm text-[var(--dim)]">
-              尚未收到地球新聞。傳輸抵達後會顯示在這裡並寫入任務紀錄。
-            </p>
-          ) : (
-            <ul className="mt-2 space-y-2">
-              {news.map((item) => (
-                <li key={item.id} className="rounded border-2 border-[var(--border)] bg-[var(--bg)] px-2 py-2">
-                  <p className="text-sm font-bold">📰 {item.title}</p>
-                  <p className="mt-0.5 text-sm text-[var(--dim)]">{item.summary}</p>
-                  <p className="mt-0.5 text-xs text-[var(--dim)]">
-                    {item.date}・來源 {item.source}
-                    {item.url.startsWith("http") && (
-                      <>
-                        {" "}・<a className="font-bold text-[var(--accent)] underline" href={item.url} target="_blank" rel="noreferrer">原文連結</a>
-                      </>
-                    )}
-                  </p>
-                </li>
-              ))}
-            </ul>
+          {newsOpen && (
+            <div
+              className="earth-news-scroll mt-1 max-h-72 overflow-y-auto overscroll-contain pr-1 sm:max-h-80"
+              aria-label="地球新聞內容，可上下捲動"
+              tabIndex={0}
+            >
+              {economy ? (
+                <p className="text-sm">
+                  <span className="pixel-font font-bold text-[var(--gold)]">
+                    {economy.date} 世界經濟指數 {economy.index}
+                  </span>
+                  （救援船速度 ×{factor.toFixed(2)}）・{economy.summary}
+                  <span className="block text-xs text-[var(--dim)]">接收於 {fmtClock(economy.updatedAt)}（台北時間）・內容可上下捲動，標題列可收合</span>
+                </p>
+              ) : (
+                <p className="text-sm text-[var(--dim)]">
+                  等待地球傳輸中……每日世界經濟指數與 1–2 篇重要新聞（有趣或災難）會傳送到火箭，
+                  影響地球救援船速度，船員也會在船員 OS 裡討論新聞。
+                </p>
+              )}
+              {news.length === 0 ? (
+                <p className="mt-2 rounded border-2 border-dashed border-[var(--border)] px-2 py-2 text-sm text-[var(--dim)]">
+                  尚未收到地球新聞。傳輸抵達後會顯示在這裡並寫入任務紀錄。
+                </p>
+              ) : (
+                <ul className="mt-2 space-y-2 pb-1">
+                  {news.map((item) => (
+                    <li key={item.id} className="rounded border-2 border-[var(--border)] bg-[var(--bg)] px-2 py-2">
+                      <p className="text-sm font-bold">📰 {item.title}</p>
+                      <p className="mt-0.5 text-sm text-[var(--dim)]">{item.summary}</p>
+                      <p className="mt-0.5 text-xs text-[var(--dim)]">
+                        {item.date}・來源 {item.source}
+                        {item.url.startsWith("http") && (
+                          <>
+                            {" "}・<a className="font-bold text-[var(--accent)] underline" href={item.url} target="_blank" rel="noreferrer">原文連結</a>
+                          </>
+                        )}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           )}
         </div>
       </div>

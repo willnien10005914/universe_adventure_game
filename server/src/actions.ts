@@ -173,6 +173,431 @@ export const TECHS = [
 
 export const ROLES = ["指揮官", "駕駛員", "工程師", "醫生", "科學家", "植物學家", "通訊官", "礦工"] as const;
 
+// v11 star crew: every crew member is a Hollywood-star-style persona with
+// age, personality, catchphrase/habit and professional skills. Icons are
+// self-drawn Minecraft-like pixel avatars (hair/outfit/accessory colours
+// below) — never real photos, film stills or official artwork. The original
+// crew nickname is preserved as originalName; role/health/morale are never
+// reset by the migration. Skill XP is server-owned and capped; levels are
+// derived (50 XP per level, Lv10 max) and team bonuses use the best alive
+// crew member for each skill, with hard caps in crewEffects().
+export const CREW_SKILLS = [
+  { id: "leadership", name: "指揮協調", icon: "🧭", effect: "全船心情目標提升" },
+  { id: "navigation", name: "導航駕駛", icon: "🚀", effect: "航速提升、巡航與偏航燃料消耗降低、寶物取得範圍變寬" },
+  { id: "repair", name: "維修工程", icon: "🔧", effect: "維修船體更省零件、修復量更高" },
+  { id: "medical", name: "醫療照護", icon: "🩺", effect: "船員健康恢復更快，物資耗盡時傷害降低" },
+  { id: "research", name: "科學研究", icon: "🔬", effect: "研發材料成本降低" },
+  { id: "botany", name: "種植園藝", icon: "🌿", effect: "溫室植物成長與收成提升" },
+  { id: "weapons", name: "武器瞄準", icon: "🎯", effect: "座艙武器傷害與命中半徑提升、冷卻縮短" },
+  { id: "refining", name: "燃料精煉", icon: "🧪", effect: "精煉產量提升、所需時間縮短" },
+  { id: "mining", name: "採礦探險", icon: "⛏️", effect: "採礦與探險物資獎勵提升" },
+  { id: "communication", name: "通訊情報", icon: "📡", effect: "AI 掃描耗電與數迴看答案成本降低" },
+  { id: "performance", name: "表演歌唱", icon: "🎤", effect: "歌唱、舞蹈與演技提升全船心情，長途航行不無聊" },
+] as const;
+export type CrewSkillId = (typeof CREW_SKILLS)[number]["id"];
+export type CrewSkill = { id: string; xp: number };
+export type CrewAvatar = {
+  skin: string; hair: string; hairStyle: string;
+  outfit: string; accent: string; accessory: string;
+};
+export type StarCrewProfile = {
+  id: string; starName: string; shortName: string; preferredRole: string;
+  age: number; personality: string[]; catchphrase: string; habit: string;
+  earthActorNote: string; avatar: CrewAvatar;
+  skills: { id: CrewSkillId; xp: number }[];
+};
+export const STAR_CREW_POOL: StarCrewProfile[] = [
+  {
+    id: "rdj", starName: "小勞勃·道尼", shortName: "道尼", preferredRole: "指揮官", age: 45,
+    personality: ["機智幽默", "愛即興發揮", "關鍵時刻很可靠"],
+    catchphrase: "先別慌，我已經有三個備案了。",
+    habit: "思考時會用手指在控制台上敲節奏，順便把計畫講得像電影預告。",
+    earthActorNote: "地球上的演員身分讓他自嘲：以前演天才工程師，現在真的要負責整艘船，片酬改成太空食物。",
+    avatar: { skin: "#e8b48c", hair: "#2b2118", hairStyle: "swept", outfit: "#a61e1e", accent: "#f2c94c", accessory: "goatee" },
+    skills: [{ id: "leadership", xp: 300 }, { id: "research", xp: 200 }],
+  },
+  {
+    id: "brie", starName: "布麗·拉爾森", shortName: "布麗", preferredRole: "駕駛員", age: 36,
+    personality: ["冷靜果斷", "好勝心強", "冷笑話高手"],
+    catchphrase: "航線交給我，星星別擋路。",
+    habit: "起飛或偏航前會輕拍儀表板，像在跟飛船打招呼。",
+    earthActorNote: "她常笑說地球上演過飛天英雄，現在開真火箭反而要先看燃料表，不能只靠特效。",
+    avatar: { skin: "#f0c297", hair: "#d9b36a", hairStyle: "long", outfit: "#2456a6", accent: "#e03131", accessory: "star" },
+    skills: [{ id: "navigation", xp: 350 }, { id: "weapons", xp: 200 }],
+  },
+  {
+    id: "hemsworth", starName: "克里斯·漢斯沃", shortName: "漢斯沃", preferredRole: "工程師", age: 42,
+    personality: ["豪爽熱情", "力氣驚人", "愛開玩笑"],
+    catchphrase: "這顆螺絲不服？交給我。",
+    habit: "邊維修邊哼歌，工具箱裡永遠多放一包蛋白點心。",
+    earthActorNote: "地球演員梗：他說以前拿道具槌子，現在拿真扳手，雷聲改成引擎聲。",
+    avatar: { skin: "#e8b48c", hair: "#c9a86a", hairStyle: "long", outfit: "#3a4560", accent: "#ffd23c", accessory: "beard" },
+    skills: [{ id: "repair", xp: 350 }, { id: "refining", xp: 250 }],
+  },
+  {
+    id: "jlaw", starName: "珍妮佛·勞倫斯", shortName: "勞倫斯", preferredRole: "醫生", age: 35,
+    personality: ["直率坦白", "生存感敏銳", "嘴硬心軟"],
+    catchphrase: "先止血，再吐槽。",
+    habit: "醫療包旁掛著弓箭形髮夾，急救時手穩得像拉弓瞄準。",
+    earthActorNote: "她自嘲地球上演三部曲弓箭手時要躲鏡頭，現在躲的是隕石，至少不用補妝。",
+    avatar: { skin: "#f3c6a5", hair: "#8a5a2b", hairStyle: "braid", outfit: "#2f5d3a", accent: "#f2c94c", accessory: "bow" },
+    skills: [{ id: "medical", xp: 300 }, { id: "weapons", xp: 250 }],
+  },
+  {
+    id: "anya", starName: "安雅·泰勒-喬伊", shortName: "安雅", preferredRole: "科學家", age: 29,
+    personality: ["專注敏銳", "好奇心旺盛", "下棋式思考"],
+    catchphrase: "先看全局，再走下一步。",
+    habit: "研究前會把資料排成棋盤格，連咖啡杯都要放在正確位置。",
+    earthActorNote: "她笑說地球上演棋手時盯棋盤，現在盯星圖，對手換成整個宇宙。",
+    avatar: { skin: "#f3c6a5", hair: "#e8dcc3", hairStyle: "long", outfit: "#5b3a8e", accent: "#8fd8e8", accessory: "earring" },
+    skills: [{ id: "research", xp: 350 }, { id: "communication", xp: 200 }],
+  },
+  {
+    id: "emma", starName: "艾瑪·史東", shortName: "艾瑪", preferredRole: "植物學家", age: 37,
+    personality: ["溫暖機靈", "觀察細膩", "笑點很低"],
+    catchphrase: "植物聽得懂好話，船員也是。",
+    habit: "每天跟溫室植物打招呼，還幫長得最快的番茄取綽號。",
+    earthActorNote: "地球演員身分讓她打趣：以前在片場等燈光，現在等植物燈，兩邊都要耐心。",
+    avatar: { skin: "#f3c6a5", hair: "#a61e1e", hairStyle: "wavy", outfit: "#2f7d4f", accent: "#ffd23c", accessory: "leaf" },
+    skills: [{ id: "botany", xp: 350 }, { id: "medical", xp: 150 }],
+  },
+  {
+    id: "ryan", starName: "萊恩·雷諾斯", shortName: "萊恩", preferredRole: "通訊官", age: 49,
+    personality: ["嘴快幽默", "反應靈敏", "很會緩和氣氛"],
+    catchphrase: "訊號收到，笑話也收到。",
+    habit: "接地球訊息前先清喉嚨，像主持人準備開場。",
+    earthActorNote: "他自嘲地球上演英雄時話很多，現在當通訊官剛好，宇宙終於有理由讓他一直講。",
+    avatar: { skin: "#e8b48c", hair: "#3a2a1a", hairStyle: "short", outfit: "#8e2f2f", accent: "#15151d", accessory: "headset" },
+    skills: [{ id: "communication", xp: 350 }, { id: "leadership", xp: 200 }],
+  },
+  {
+    id: "pedro", starName: "佩德羅·帕斯卡", shortName: "佩德羅", preferredRole: "礦工", age: 50,
+    personality: ["沉穩可靠", "保護欲強", "冷幽默"],
+    catchphrase: "礦脈在那裡，我們慢慢挖。",
+    habit: "採礦前會檢查每個人的安全扣，像照顧一群大孩子。",
+    earthActorNote: "他笑說地球上常演保護別人的角色，現在保護全船，頭盔換成太空頭盔。",
+    avatar: { skin: "#c98a5e", hair: "#2b2118", hairStyle: "wavy", outfit: "#7a4a21", accent: "#cfd6e4", accessory: "beard" },
+    skills: [{ id: "mining", xp: 350 }, { id: "repair", xp: 200 }],
+  },
+  {
+    id: "zendaya", starName: "千黛亞", shortName: "千黛亞", preferredRole: "醫生", age: 29,
+    personality: ["沉著細心", "品味獨到", "安慰人很有一套"],
+    catchphrase: "深呼吸，我們一步一步來。",
+    habit: "醫療艙永遠整理得像雜誌封面，連繃帶都排得整整齊齊。",
+    earthActorNote: "她打趣地球上走紅毯要站穩，現在在無重力走路站穩更難，時尚先放一邊。",
+    avatar: { skin: "#b97a4e", hair: "#3a2118", hairStyle: "curly", outfit: "#a61e4d", accent: "#ff8fb3", accessory: "earring" },
+    skills: [{ id: "medical", xp: 250 }, { id: "botany", xp: 200 }],
+  },
+  {
+    id: "florence", starName: "佛蘿倫絲·普伊", shortName: "佛蘿倫絲", preferredRole: "科學家", age: 30,
+    personality: ["勇敢直接", "行動派", "笑聲很有感染力"],
+    catchphrase: "先試了再說，數據會跟上。",
+    habit: "實驗前會先活動肩膀，像準備上場比賽。",
+    earthActorNote: "她自嘲地球上演過不少強悍角色，現在強悍用來搬實驗器材和開罐頭。",
+    avatar: { skin: "#f0c297", hair: "#d9b36a", hairStyle: "bob", outfit: "#2456a6", accent: "#7ee8a2", accessory: "scarf" },
+    skills: [{ id: "research", xp: 300 }, { id: "botany", xp: 250 }],
+  },
+  {
+    id: "timothee", starName: "提摩西·夏勒梅", shortName: "提摩西", preferredRole: "通訊官", age: 30,
+    personality: ["敏感浪漫", "專注力強", "偶爾放空看星星"],
+    catchphrase: "宇宙這麼大，訊號總會找到我們。",
+    habit: "值通訊班時會在筆記本邊畫星圖和歌詞。",
+    earthActorNote: "他笑說地球上演過沙漠王子，現在看的是星塵沙漠，駱駝換成火箭。",
+    avatar: { skin: "#f3c6a5", hair: "#4a2f1d", hairStyle: "curly", outfit: "#8a5a30", accent: "#8fd8e8", accessory: "scarf" },
+    skills: [{ id: "communication", xp: 300 }, { id: "navigation", xp: 200 }],
+  },
+  {
+    id: "tom", starName: "湯姆·霍蘭德", shortName: "湯姆", preferredRole: "工程師", age: 29,
+    personality: ["活潑好動", "學習很快", "偶爾太興奮"],
+    catchphrase: "我可以爬上去修，真的可以！",
+    habit: "維修時喜歡倒掛檢查管線，被大家提醒先扣安全繩。",
+    earthActorNote: "他自嘲地球上演鄰家英雄，現在是船上鄰居，借工具還會順便修好。",
+    avatar: { skin: "#f0c297", hair: "#5a3a22", hairStyle: "short", outfit: "#c22f2f", accent: "#2456a6", accessory: "cap" },
+    skills: [{ id: "weapons", xp: 300 }, { id: "repair", xp: 250 }],
+  },
+  {
+    id: "scarlett", starName: "史嘉蕾·喬韓森", shortName: "史嘉蕾", preferredRole: "通訊官", age: 41,
+    personality: ["冷靜敏銳", "觀察力強", "話不多但精準"],
+    catchphrase: "先聽完，再判斷。",
+    habit: "分析訊號時會把音量調到剛好，連雜訊都不放過。",
+    earthActorNote: "她打趣地球上演情報員要藏身分，現在藏的是探險答案，黑寡婦都說她專業。",
+    avatar: { skin: "#f3c6a5", hair: "#a61e1e", hairStyle: "long", outfit: "#22242e", accent: "#ff5252", accessory: "headset" },
+    skills: [{ id: "weapons", xp: 350 }, { id: "communication", xp: 250 }],
+  },
+  {
+    id: "evans", starName: "克里斯·伊凡", shortName: "伊凡", preferredRole: "指揮官", age: 44,
+    personality: ["正直溫暖", "重視團隊", "訓練狂"],
+    catchphrase: "全員到齊，我們一起完成。",
+    habit: "每天帶大家做伸展，口號喊得比鬧鐘還準時。",
+    earthActorNote: "他笑說地球上拿盾牌保護人，現在拿值班表保護大家的睡眠。",
+    avatar: { skin: "#f0c297", hair: "#8a6a3a", hairStyle: "short", outfit: "#2456a6", accent: "#e8eefc", accessory: "beard" },
+    skills: [{ id: "leadership", xp: 350 }, { id: "medical", xp: 200 }],
+  },
+  {
+    id: "gal", starName: "蓋兒·加朵", shortName: "蓋兒", preferredRole: "駕駛員", age: 40,
+    personality: ["優雅堅定", "反應迅速", "很有耐心"],
+    catchphrase: "穩住方向，星光會帶路。",
+    habit: "駕駛前會把手套戴好，儀式感滿滿。",
+    earthActorNote: "她自嘲地球上演女英雄飛天，現在真飛天還要填航行日誌。",
+    avatar: { skin: "#e8b48c", hair: "#2b2118", hairStyle: "long", outfit: "#a61e1e", accent: "#f2c94c", accessory: "earring" },
+    skills: [{ id: "navigation", xp: 300 }, { id: "weapons", xp: 300 }],
+  },
+  {
+    id: "paul", starName: "保羅·麥斯卡", shortName: "保羅", preferredRole: "礦工", age: 29,
+    personality: ["安靜專注", "體力很好", "偶爾文藝"],
+    catchphrase: "石頭不說話，但會留下線索。",
+    habit: "採礦休息時會寫短詩，內容多半是星星和馬鈴薯。",
+    earthActorNote: "他打趣地球上演過羅馬戰士，現在跟小行星對峙，武器換成鑽頭。",
+    avatar: { skin: "#f0c297", hair: "#4a2f1d", hairStyle: "curly", outfit: "#46536e", accent: "#e0a24d", accessory: "cap" },
+    skills: [{ id: "mining", xp: 300 }, { id: "repair", xp: 250 }],
+  },
+  {
+    id: "jenna", starName: "珍娜·奧特嘉", shortName: "珍娜", preferredRole: "科學家", age: 23,
+    personality: ["冷面幽默", "好奇心強", "不怕奇怪問題"],
+    catchphrase: "越奇怪的訊號，越值得研究。",
+    habit: "研究筆記本封面全黑，裡面卻貼滿彩色標籤。",
+    earthActorNote: "她笑說地球上演暗黑少女，現在研究黑洞，算是專業對口。",
+    avatar: { skin: "#d9a06b", hair: "#15151d", hairStyle: "braid", outfit: "#22242e", accent: "#c86be8", accessory: "earring" },
+    skills: [{ id: "research", xp: 300 }, { id: "communication", xp: 250 }],
+  },
+  {
+    id: "austin", starName: "奧斯汀·巴特勒", shortName: "奧斯汀", preferredRole: "駕駛員", age: 34,
+    personality: ["沉穩迷人", "專注投入", "聲音很有磁性"],
+    catchphrase: "引擎聲對了，航線就對了。",
+    habit: "聽引擎聲判斷狀態，像在聽老唱片。",
+    earthActorNote: "他自嘲地球上演搖滾傳奇，現在在座艙唱給儀表板聽，觀眾只有星星。",
+    avatar: { skin: "#f0c297", hair: "#8a6a3a", hairStyle: "swept", outfit: "#15151d", accent: "#ffd23c", accessory: "glasses" },
+    skills: [{ id: "navigation", xp: 250 }, { id: "mining", xp: 250 }],
+  },
+  // ---- Taiwan / China / Korea / Japan / K-pop style stars (self-drawn
+  // pixel icons only, no real photos). Singers/dancers carry the
+  // performance skill, which really lifts crew morale.
+  {
+    id: "iu", starName: "IU 李知恩", shortName: "IU", preferredRole: "醫生", age: 32,
+    personality: ["溫柔堅韌", "細心體貼", "歌聲療癒"],
+    catchphrase: "先深呼吸，我唱一小段給你聽。",
+    habit: "查房時會輕哼旋律，船員說比醫療艙的提示音還安心。",
+    earthActorNote: "她自嘲地球上開演唱會要應援棒，現在船員拿醫療包當應援，節奏還挺整齊。",
+    avatar: { skin: "#f3c6a5", hair: "#3a2118", hairStyle: "long", outfit: "#7a9e43", accent: "#ffd23c", accessory: "mic" },
+    skills: [{ id: "medical", xp: 300 }, { id: "performance", xp: 350 }],
+  },
+  {
+    id: "jisoo", starName: "金智秀 Jisoo", shortName: "智秀", preferredRole: "駕駛員", age: 30,
+    personality: ["沉穩優雅", "幽默感獨特", "關鍵時刻很可靠"],
+    catchphrase: "航線穩住，我們慢慢飛也沒關係。",
+    habit: "駕駛前會對窗外星星眨眼，像在跟粉絲打招呼。",
+    earthActorNote: "她笑說地球上舞台燈很亮，現在駕駛艙的星光更亮，還不用卸妝。",
+    avatar: { skin: "#f3c6a5", hair: "#15151d", hairStyle: "long", outfit: "#22242e", accent: "#ff8fb3", accessory: "mic" },
+    skills: [{ id: "navigation", xp: 300 }, { id: "performance", xp: 250 }],
+  },
+  {
+    id: "rm", starName: "RM 金南俊", shortName: "RM", preferredRole: "指揮官", age: 31,
+    personality: ["沉穩有智慧", "很會鼓勵人", "愛思考"],
+    catchphrase: "我們一起把這段航程走完。",
+    habit: "開會前會寫一句短詩貼在控制台，提醒大家為什麼出發。",
+    earthActorNote: "他打趣地球上帶團體巡演，現在帶船員巡宇宙，行程表改成星圖。",
+    avatar: { skin: "#e8b48c", hair: "#5a3a22", hairStyle: "swept", outfit: "#5b3a8e", accent: "#c3a6ff", accessory: "mic" },
+    skills: [{ id: "leadership", xp: 350 }, { id: "communication", xp: 300 }],
+  },
+  {
+    id: "jungkook", starName: "田柾國 Jungkook", shortName: "柾國", preferredRole: "工程師", age: 28,
+    personality: ["體力驚人", "學什麼都快", "勝負欲強"],
+    catchphrase: "這個我來修，順便練一下體能。",
+    habit: "維修空檔會做伏地挺身，還拉大家一起數拍子。",
+    earthActorNote: "他自嘲地球上舞台要跳整場，現在爬管線維修，體力剛好派上用場。",
+    avatar: { skin: "#f0c297", hair: "#15151d", hairStyle: "wavy", outfit: "#15151d", accent: "#8fd8e8", accessory: "earring" },
+    skills: [{ id: "performance", xp: 350 }, { id: "repair", xp: 200 }],
+  },
+  {
+    id: "jimin", starName: "朴智旻 Jimin", shortName: "智旻", preferredRole: "醫生", age: 30,
+    personality: ["溫柔細膩", "舞蹈柔軟有力", "很照顧人"],
+    catchphrase: "身體放鬆，心情也會跟著放鬆。",
+    habit: "帶船員做伸展時像在教舞，連大熊都跟著轉圈。",
+    earthActorNote: "他笑說地球上跳舞要踩拍，現在在無重力跳舞，拍子全靠大家喊。",
+    avatar: { skin: "#f3c6a5", hair: "#d9b36a", hairStyle: "swept", outfit: "#e8eefc", accent: "#ff8fb3", accessory: "earring" },
+    skills: [{ id: "performance", xp: 350 }, { id: "medical", xp: 200 }],
+  },
+  {
+    id: "v", starName: "金泰亨 V", shortName: "泰亨", preferredRole: "植物學家", age: 30,
+    personality: ["浪漫隨性", "觀察獨特", "笑點奇妙"],
+    catchphrase: "植物和星星，都值得慢慢看。",
+    habit: "幫溫室植物拍照取景，說要做一本宇宙寫真集。",
+    earthActorNote: "他打趣地球上拍雜誌封面，現在拍番茄，番茄表示很榮幸。",
+    avatar: { skin: "#e8b48c", hair: "#3a6ea5", hairStyle: "wavy", outfit: "#2f5d3a", accent: "#ffd23c", accessory: "leaf" },
+    skills: [{ id: "performance", xp: 300 }, { id: "botany", xp: 200 }],
+  },
+  {
+    id: "lisa", starName: "Lisa 麗莎", shortName: "Lisa", preferredRole: "植物學家", age: 28,
+    personality: ["活力四射", "舞蹈爆發力強", "笑容感染人"],
+    catchphrase: "跟著節奏，植物也會長得開心。",
+    habit: "澆水時會小跳一段，溫室瞬間變舞台。",
+    earthActorNote: "她自嘲地球上跳舞要記走位，現在溫室走位更難，躲番茄藤。",
+    avatar: { skin: "#e8b48c", hair: "#d9b36a", hairStyle: "bob", outfit: "#15151d", accent: "#ffd23c", accessory: "mic" },
+    skills: [{ id: "performance", xp: 350 }, { id: "botany", xp: 200 }],
+  },
+  {
+    id: "jennie", starName: "金珍妮 Jennie", shortName: "珍妮", preferredRole: "通訊官", age: 29,
+    personality: ["氣場強", "反應快", "私下很可愛"],
+    catchphrase: "訊號收到，氣勢也要收到。",
+    habit: "接地球訊息前會整理頭髮，像準備上台。",
+    earthActorNote: "她笑說地球上 rap 要押韻，現在通訊報告也要押韻，船員都等她即興。",
+    avatar: { skin: "#f3c6a5", hair: "#2b2118", hairStyle: "long", outfit: "#a61e4d", accent: "#e8eefc", accessory: "mic" },
+    skills: [{ id: "performance", xp: 300 }, { id: "communication", xp: 300 }],
+  },
+  {
+    id: "rose", starName: "朴彩英 Rosé", shortName: "彩英", preferredRole: "科學家", age: 28,
+    personality: ["溫暖真誠", "歌聲清亮", "好奇心強"],
+    catchphrase: "先聽聽宇宙的聲音，再下結論。",
+    habit: "研究時會彈空氣吉他，數據都變得有旋律。",
+    earthActorNote: "她打趣地球上彈吉他唱歌，現在對著感測器唱，感測器表示訊號良好。",
+    avatar: { skin: "#f3c6a5", hair: "#e8dcc3", hairStyle: "long", outfit: "#e8eefc", accent: "#ff8fb3", accessory: "mic" },
+    skills: [{ id: "performance", xp: 300 }, { id: "research", xp: 250 }],
+  },
+  {
+    id: "jay", starName: "周杰倫", shortName: "杰倫", preferredRole: "通訊官", age: 46,
+    personality: ["創意爆棚", "冷幽默", "很有自己的節奏"],
+    catchphrase: "哎呦，不錯喔，這訊號有節奏。",
+    habit: "把地球訊息編成旋律，船員聽一次就記住重點。",
+    earthActorNote: "他自嘲地球上唱中國風，現在唱宇宙風，歌詞全是星球名字。",
+    avatar: { skin: "#e8b48c", hair: "#15151d", hairStyle: "short", outfit: "#22242e", accent: "#f2c94c", accessory: "cap" },
+    skills: [{ id: "performance", xp: 350 }, { id: "communication", xp: 250 }],
+  },
+  {
+    id: "jj", starName: "林俊傑", shortName: "俊傑", preferredRole: "科學家", age: 44,
+    personality: ["專注認真", "嗓音清亮", "愛研究新事物"],
+    catchphrase: "把問題拆開，就像拆一首歌的和弦。",
+    habit: "研究筆記旁邊總有五線譜，靈感和數據一起來。",
+    earthActorNote: "他笑說地球上唱行走的 CD，現在是行走的感測器，音準和數據都穩。",
+    avatar: { skin: "#f0c297", hair: "#2b2118", hairStyle: "swept", outfit: "#2456a6", accent: "#8fd8e8", accessory: "mic" },
+    skills: [{ id: "performance", xp: 300 }, { id: "research", xp: 250 }],
+  },
+  {
+    id: "jolin", starName: "蔡依林", shortName: "依林", preferredRole: "植物學家", age: 45,
+    personality: ["自律堅強", "舞台魅力強", "很照顧後輩"],
+    catchphrase: "每天練一點，植物和人一起成長。",
+    habit: "帶大家做體能訓練，溫室澆水也要有舞步。",
+    earthActorNote: "她打趣地球上跳舞要記隊形，現在帶船員運動，隊形比舞台還難排。",
+    avatar: { skin: "#f3c6a5", hair: "#3a2118", hairStyle: "long", outfit: "#a61e4d", accent: "#ffd23c", accessory: "mic" },
+    skills: [{ id: "performance", xp: 350 }, { id: "botany", xp: 250 }],
+  },
+  {
+    id: "ashin", starName: "阿信", shortName: "阿信", preferredRole: "通訊官", age: 50,
+    personality: ["溫暖幽默", "很會寫故事", "凝聚力強"],
+    catchphrase: "把今天寫成歌，明天繼續飛。",
+    habit: "每天把任務日誌寫成歌詞，船員搶著看下一段。",
+    earthActorNote: "他自嘲地球上唱倔強，現在在宇宙裡倔強航行，副歌交給引擎聲。",
+    avatar: { skin: "#f0c297", hair: "#15151d", hairStyle: "wavy", outfit: "#2456a6", accent: "#e8eefc", accessory: "glasses" },
+    skills: [{ id: "performance", xp: 300 }, { id: "leadership", xp: 250 }],
+  },
+  {
+    id: "andy", starName: "劉德華", shortName: "德華", preferredRole: "指揮官", age: 64,
+    personality: ["勤奮可靠", "親切有禮", "經驗豐富"],
+    catchphrase: "慢慢來，把每一步做好。",
+    habit: "每天最早到控制台，幫大家把值班表排好。",
+    earthActorNote: "他笑說地球上演了幾十年戲，現在演真船長，台詞改成航行指令。",
+    avatar: { skin: "#e8b48c", hair: "#3a3a44", hairStyle: "swept", outfit: "#3a4560", accent: "#f2c94c", accessory: "scarf" },
+    skills: [{ id: "leadership", xp: 300 }, { id: "medical", xp: 200 }],
+  },
+  {
+    id: "stephen", starName: "周星馳", shortName: "星爺", preferredRole: "通訊官", age: 63,
+    personality: ["無厘頭幽默", "反應極快", "其實很認真"],
+    catchphrase: "做人如果沒有夢想，跟鹹魚有什麼分別？先把訊號接好。",
+    habit: "把嚴肅報告講成喜劇，船員笑完反而記得更清楚。",
+    earthActorNote: "他自嘲地球上拍喜劇，現在宇宙是片場，隕石是臨時演員。",
+    avatar: { skin: "#e8b48c", hair: "#3a3a44", hairStyle: "short", outfit: "#46536e", accent: "#ffd23c", accessory: "glasses" },
+    skills: [{ id: "performance", xp: 300 }, { id: "leadership", xp: 250 }],
+  },
+  {
+    id: "michelle", starName: "楊紫瓊", shortName: "紫瓊", preferredRole: "駕駛員", age: 63,
+    personality: ["優雅堅韌", "身手矯健", "氣場沉穩"],
+    catchphrase: "穩住，機會只給準備好的人。",
+    habit: "駕駛前會做一套伸展，身手比年輕船員還俐落。",
+    earthActorNote: "她笑說地球上演動作片不用替身，現在開火箭也不用，燃料表就是劇本。",
+    avatar: { skin: "#e8b48c", hair: "#15151d", hairStyle: "bob", outfit: "#8e2f2f", accent: "#f2c94c", accessory: "earring" },
+    skills: [{ id: "navigation", xp: 350 }, { id: "weapons", xp: 300 }],
+  },
+  {
+    id: "jackie", starName: "成龍", shortName: "成龍", preferredRole: "工程師", age: 71,
+    personality: ["拚命三郎", "幽默親切", "經驗老道"],
+    catchphrase: "這個我來，梯子借我一下。",
+    habit: "維修時身手靈活，總能找到最省力的角度。",
+    earthActorNote: "他打趣地球上跳樓不用替身，現在爬管線也要安全繩，年紀大了要聽話。",
+    avatar: { skin: "#d9a06b", hair: "#3a3a44", hairStyle: "short", outfit: "#7a4a21", accent: "#e03131", accessory: "cap" },
+    skills: [{ id: "repair", xp: 350 }, { id: "weapons", xp: 250 }],
+  },
+  {
+    id: "kimura", starName: "木村拓哉", shortName: "木村", preferredRole: "駕駛員", age: 53,
+    personality: ["帥氣沉穩", "專注投入", "很有儀式感"],
+    catchphrase: "航線交給我，帥氣地抵達。",
+    habit: "駕駛前整理袖口，像準備拍一場重要戲。",
+    earthActorNote: "他自嘲地球上演飛行員，現在真飛宇宙，制服換成太空服。",
+    avatar: { skin: "#e8b48c", hair: "#2b2118", hairStyle: "long", outfit: "#2456a6", accent: "#e8eefc", accessory: "scarf" },
+    skills: [{ id: "navigation", xp: 300 }, { id: "leadership", xp: 250 }],
+  },
+  {
+    id: "yui", starName: "新垣結衣", shortName: "結衣", preferredRole: "醫生", age: 37,
+    personality: ["溫柔清新", "細心體貼", "笑容療癒"],
+    catchphrase: "沒關係，我們慢慢恢復。",
+    habit: "醫療艙放著小盆栽，說綠色最能安慰人。",
+    earthActorNote: "她笑說地球上演治癒系角色，現在真治癒船員，笑容就是處方。",
+    avatar: { skin: "#f3c6a5", hair: "#4a2f1d", hairStyle: "long", outfit: "#7ee8a2", accent: "#e8eefc", accessory: "leaf" },
+    skills: [{ id: "medical", xp: 300 }, { id: "botany", xp: 250 }],
+  },
+  {
+    id: "satomi", starName: "石原里美", shortName: "里美", preferredRole: "科學家", age: 39,
+    personality: ["明亮活潑", "表達清楚", "很有親和力"],
+    catchphrase: "把複雜的數據，講成人話。",
+    habit: "報告研究成果時像主持節目，船員都聽得懂。",
+    earthActorNote: "她打趣地球上演女主角，現在研究星球，星球是男主角。",
+    avatar: { skin: "#f3c6a5", hair: "#5a3a22", hairStyle: "wavy", outfit: "#ff8fb3", accent: "#e8eefc", accessory: "earring" },
+    skills: [{ id: "research", xp: 300 }, { id: "communication", xp: 250 }],
+  },
+  {
+    id: "masaki", starName: "菅田將暉", shortName: "菅田", preferredRole: "礦工", age: 32,
+    personality: ["率性自由", "演技投入", "體力不錯"],
+    catchphrase: "挖礦也要有自己的風格。",
+    habit: "採礦時哼歌，節奏跟鑽頭聲意外合拍。",
+    earthActorNote: "他自嘲地球上演各種角色，現在演礦工，道具是真鑽頭。",
+    avatar: { skin: "#f0c297", hair: "#8a6a3a", hairStyle: "curly", outfit: "#46536e", accent: "#e0a24d", accessory: "cap" },
+    skills: [{ id: "mining", xp: 300 }, { id: "performance", xp: 200 }],
+  },
+  {
+    id: "kanna", starName: "橋本環奈", shortName: "環奈", preferredRole: "植物學家", age: 26,
+    personality: ["元氣滿滿", "笑容燦爛", "很會帶氣氛"],
+    catchphrase: "今天也要元氣滿滿地澆水！",
+    habit: "跟植物說早安的聲音大到全船都醒了。",
+    earthActorNote: "她笑說地球上被叫千年一遇，現在番茄說她是每天一遇。",
+    avatar: { skin: "#f3c6a5", hair: "#4a2f1d", hairStyle: "bob", outfit: "#5fc94e", accent: "#ffd23c", accessory: "leaf" },
+    skills: [{ id: "botany", xp: 300 }, { id: "performance", xp: 200 }],
+  },
+  {
+    id: "eunwoo", starName: "車銀優", shortName: "銀優", preferredRole: "科學家", age: 28,
+    personality: ["溫文有禮", "聰明專注", "笑容乾淨"],
+    catchphrase: "數據和禮貌，都要準確。",
+    habit: "研究前會把桌面整理得一塵不染，連星圖都對齊。",
+    earthActorNote: "他打趣地球上演校園男神，現在研究宇宙，宇宙表示壓力很大。",
+    avatar: { skin: "#f3c6a5", hair: "#15151d", hairStyle: "swept", outfit: "#8fd8e8", accent: "#e8eefc", accessory: "glasses" },
+    skills: [{ id: "communication", xp: 300 }, { id: "research", xp: 250 }],
+  },
+  {
+    id: "bogum", starName: "朴寶劍", shortName: "寶劍", preferredRole: "醫生", age: 32,
+    personality: ["溫暖善良", "笑容治癒", "很會照顧人"],
+    catchphrase: "有我在，慢慢來就好。",
+    habit: "查房時帶熱茶，船員說心情先好了一半。",
+    earthActorNote: "他自嘲地球上演暖男，現在暖全船，暖氣都可以省一點。",
+    avatar: { skin: "#f3c6a5", hair: "#2b2118", hairStyle: "wavy", outfit: "#7ee8a2", accent: "#e8eefc", accessory: "scarf" },
+    skills: [{ id: "medical", xp: 300 }, { id: "leadership", xp: 200 }],
+  },
+];
+const starProfileOf = (id: string | undefined) => STAR_CREW_POOL.find((p) => p.id === id);
+const skillDefOf = (id: string) => CREW_SKILLS.find((s) => s.id === id);
+export const SKILL_XP_PER_LEVEL = 50;
+export const SKILL_MAX_LEVEL = 10;
+export const SKILL_MAX_XP = (SKILL_MAX_LEVEL - 1) * SKILL_XP_PER_LEVEL;
+export const skillLevelFromXp = (xp: number) =>
+  Math.min(SKILL_MAX_LEVEL, 1 + Math.floor(Math.max(0, xp) / SKILL_XP_PER_LEVEL));
+
+
 // Greenhouse crops. Growth is tracked in crew game-seconds (see advance()),
 // so plants keep growing offline and at whatever time multiplier is set.
 // stageIcons: 種子 → 發芽 → 幼苗 → 植株 → 成熟/結果 (the client also scales
@@ -253,7 +678,11 @@ export const WEAPONS = [
     desc: "高傷範圍：冷卻 2.5 秒、每發耗飛彈 1 枚（數量有限）；研發飛彈發射系統後命中半徑與傷害提升。",
   },
 ] as const;
-// Cockpit beam colors (saved in mission state). Rainbow cycles hues.
+// Cockpit beam color palette. Color is assigned dynamically client-side
+// per selected weapon + weapon-research stage (laser blue->purple->gold,
+// missile red->gold->purple, ki gold->red->blue, all ending rainbow);
+// there is no player color picker. state.beamColor is a legacy saved
+// field kept for save compatibility and ignored. Rainbow cycles hues.
 export const BEAM_COLORS = [
   { id: "blue", name: "藍色氣功", core: "#bfe9ff", mid: "#2f9dff", edge: "#1450c8" },
   { id: "red", name: "紅色烈焰", core: "#ffe1d6", mid: "#ff4d3c", edge: "#a80f1e" },
@@ -274,6 +703,12 @@ type Crew = {
   // v7: a crew member who dies when supplies run out stays on the roster
   // as a black-and-white memorial portrait; alive=false stops consumption.
   alive?: boolean; diedAt?: number | null; deathCause?: string | null;
+  // v11 star persona. Optional in the stored type so pre-v11 saves load;
+  // ensureCrewProfiles() fills every field without touching role/health.
+  originalName?: string; starId?: string; starName?: string; shortName?: string;
+  age?: number; personality?: string[]; catchphrase?: string; habit?: string;
+  earthActorNote?: string; avatar?: CrewAvatar; skills?: CrewSkill[];
+  profileModel?: string; profileUpdatedAt?: number | null;
 };
 type Pet = { name: string; species: string; icon: string; joinedAt: number; sourceName: string };
 type Base = {
@@ -405,7 +840,7 @@ type State = {
   deviationCount: number;
   treasureCollectedCount: number;
   nextTreasureAt: number;
-  beamColor: string;
+  beamColor: string; // legacy: ignored, beam color is dynamic per weapon/research
   pendingEvent: GameEvent | null;
   eventFlags: string[];
   earthGameSec: number;
@@ -452,6 +887,10 @@ type State = {
   // v10: nearby-scan candidates + engine-specific fuel system.
   nearbyCandidates: NearbyCandidate[];
   fuelSystem: FuelSystem;
+  // v11: star-crew skill lessons (crew game-time cadence).
+  crewProfileVersion: number;
+  lastSkillLessonCrewSec: number;
+  skillLessonCount: number;
 };
 
 // v9 flight path + treasures + joystick deviation. A path point is tied to
@@ -485,6 +924,13 @@ type CrewOsEntry = {
   text: string;
   tag: CrewOsTag;
   createdAt: number; // epoch ms
+  // v11: optional skill-teaching metadata. When an external llama/Ollama
+  // dialogue batch includes it, the server validates and awards the XP
+  // once (batch-id dedupe), so teaching in dialogue really levels skills.
+  skillLesson?: {
+    teacherName: string; studentName: string; skillId: string;
+    xp: number; xpAwarded: number; studentLevel: number;
+  };
 };
 // Storage caps: dialogue is flavor/review material, not mission-critical,
 // so the oldest entries and batch ids roll off instead of growing forever.
@@ -495,7 +941,7 @@ const CREW_OS_RECENT = 20;
 // Bump when the state shape grows. loadState merges stored JSON over
 // freshState defaults, so missing fields from older saves get defaults,
 // unknown fields are preserved untouched, and no save ever needs a reset.
-const STATE_VERSION = 10;
+const STATE_VERSION = 11;
 // Real-time window to answer a hazard event (asteroid etc.) before the
 // ship auto-bypasses it. Stored as an absolute deadline timestamp so a
 // frozen/backgrounded client or an offline return still resolves it.
@@ -565,6 +1011,9 @@ function freshState(now: number): State {
       migrated: false, justMigrated: false, solarPanels: 0, refining: null,
       lastNearbyScanAt: 0, lowFuelWarned: false, totalBurned: 0, totalRefined: 0,
     },
+    crewProfileVersion: 1,
+    lastSkillLessonCrewSec: 0,
+    skillLessonCount: 0,
   };
 }
 
@@ -609,6 +1058,232 @@ function heroEffects(s: State) {
     researchDiscount: heroPresent(s, "panther") ? 0.25 : 0,
     mineFactor: heroPresent(s, "hulk") ? 2 : 1,
   };
+}
+
+
+// ------------------------------------------------------- v11 star crew
+// Existing crew keep their role/health/morale; the original nickname
+// (阿哲、小芸、大熊、米亞、小晴…) stays the PRIMARY name everywhere —
+// roster, lounge, cockpit, crew OS and new mission-log entries — so the
+// log reads consistently with the pre-star era, and the star's real name
+// sits beside it as a subtitle (阿哲 · 小勞勃·道尼). The migration only
+// adds a star persona + skills. Known current nicknames map
+// to the requested personas (Jennifer Lawrence the archer-survivor doctor,
+// Avengers-style leads, newer film stars for later joiners); everyone else
+// takes the next unused star whose preferred role matches.
+const KNOWN_CREW_STARS: Record<string, string> = {
+  "阿哲": "rdj", "小芸": "jisoo", "大熊": "hemsworth",
+  "米亞": "jlaw", "小晴": "iu",
+};
+function normalizeSkills(raw: unknown, fallback: { id: string; xp: number }[]): CrewSkill[] {
+  const list = Array.isArray(raw) ? raw : [];
+  const seen = new Set<string>();
+  const out: CrewSkill[] = [];
+  for (const item of list) {
+    const id = typeof item?.id === "string" ? item.id : "";
+    if (!skillDefOf(id) || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ id, xp: clamp(Math.round(Number(item?.xp) || 0), 0, SKILL_MAX_XP) });
+    if (out.length >= 4) break;
+  }
+  return out.length >= 2 ? out : fallback.map((x) => ({ id: x.id, xp: x.xp }));
+}
+function applyStarProfile(crew: Crew, profile: StarCrewProfile): void {
+  const original = crew.originalName?.trim() || (crew.name !== profile.starName ? crew.name : profile.shortName);
+  crew.originalName = original;
+  crew.starId = profile.id;
+  crew.starName = profile.starName;
+  crew.shortName = profile.shortName;
+  // Primary name = original nickname (log-consistent); starName is the
+  // subtitle shown beside it. Old log entries are never rewritten.
+  crew.name = original;
+  crew.age = clamp(Math.round(crew.age ?? profile.age), 18, 80);
+  crew.personality = Array.isArray(crew.personality) && crew.personality.length >= 2
+    ? crew.personality.slice(0, 3) : [...profile.personality];
+  crew.catchphrase = crew.catchphrase?.trim() || profile.catchphrase;
+  crew.habit = crew.habit?.trim() || profile.habit;
+  crew.earthActorNote = crew.earthActorNote?.trim() || profile.earthActorNote;
+  crew.avatar = crew.avatar && typeof crew.avatar.outfit === "string"
+    ? crew.avatar : { ...profile.avatar };
+  crew.skills = normalizeSkills(crew.skills, profile.skills);
+  crew.profileModel = crew.profileModel?.trim() || "明星船員檔案・待 llama 更新";
+  crew.profileUpdatedAt = crew.profileUpdatedAt ?? null;
+}
+function ensureCrewProfiles(s: State): void {
+  const used = new Set<string>();
+  for (const crew of s.crew) {
+    let profile = starProfileOf(crew.starId);
+    if (!profile || used.has(profile.id)) {
+      const knownId = KNOWN_CREW_STARS[crew.originalName ?? crew.name];
+      profile =
+        (knownId && !used.has(knownId) ? starProfileOf(knownId) : undefined) ??
+        STAR_CREW_POOL.find((x) => x.preferredRole === crew.role && !used.has(x.id)) ??
+        STAR_CREW_POOL.find((x) => !used.has(x.id)) ??
+        STAR_CREW_POOL[0]!;
+    }
+    used.add(profile.id);
+    applyStarProfile(crew, profile);
+  }
+  s.crewProfileVersion = Math.max(1, s.crewProfileVersion ?? 1);
+  if (typeof s.lastSkillLessonCrewSec !== "number") {
+    // First read after the update: one lesson is due soon so the crew's
+    // teaching dialogue + XP gain is visible without waiting a game day.
+    s.lastSkillLessonCrewSec = Math.max(0, s.crewGameSec - 86400);
+  }
+  if (typeof s.skillLessonCount !== "number") s.skillLessonCount = 0;
+}
+function makeStarCrew(
+  s: State, originalName: string, role: string,
+  opts?: { random?: boolean; health?: number; morale?: number },
+): Crew {
+  const used = new Set(s.crew.map((c) => c.starId).filter(Boolean));
+  const unused = STAR_CREW_POOL.filter((x) => !used.has(x.id));
+  const roleMatches = unused.filter((x) => x.preferredRole === role);
+  const pool = roleMatches.length > 0 ? roleMatches : unused;
+  const profile = pool.length > 0
+    ? pool[opts?.random ? Math.floor(rng(s) * pool.length) : 0]!
+    : STAR_CREW_POOL[Math.floor(rng(s) * STAR_CREW_POOL.length)]!;
+  const crew: Crew = {
+    name: originalName, role,
+    health: opts?.health ?? 100, morale: opts?.morale ?? 85,
+    alive: true, diedAt: null, deathCause: null,
+  };
+  applyStarProfile(crew, profile);
+  return crew;
+}
+function findCrewByAnyName(s: State, name: string): Crew | undefined {
+  const key = name.trim();
+  return s.crew.find((c) =>
+    c.name === key || c.originalName === key || c.starName === key || c.shortName === key);
+}
+/** Nickname first, star's real name beside it: 阿哲 · 小勞勃·道尼. */
+const crewDisplayName = (crew: Crew): string =>
+  crew.starName && crew.starName !== crew.name
+    ? `${crew.name} · ${crew.starName}`
+    : crew.name;
+const crewSkillXp = (crew: Crew, skillId: string) =>
+  crew.skills?.find((x) => x.id === skillId)?.xp ?? 0;
+const crewSkillLevel = (crew: Crew, skillId: string) =>
+  skillLevelFromXp(crewSkillXp(crew, skillId));
+function bestSkillCrew(s: State, skillId: string): Crew | undefined {
+  return s.crew
+    .filter((c) => c.alive !== false)
+    .sort((a, b) => crewSkillXp(b, skillId) - crewSkillXp(a, skillId))[0];
+}
+const teamSkillLevel = (s: State, skillId: string) => {
+  const best = bestSkillCrew(s, skillId);
+  return best ? crewSkillLevel(best, skillId) : 1;
+};
+const skillBonus = (s: State, skillId: string, perLevel: number, cap: number) =>
+  Math.min(cap, Math.max(0, teamSkillLevel(s, skillId) - 1) * perLevel);
+/** Real system effects of crew skills. Best alive crew member per skill,
+ *  every bonus capped so heroes + skills never run away. */
+function crewEffects(s: State) {
+  return {
+    leadershipMorale: Math.min(9, Math.max(0, teamSkillLevel(s, "leadership") - 1)),
+    navigationSpeed: 1 + skillBonus(s, "navigation", 0.01, 0.09),
+    navigationFuelDiscount: skillBonus(s, "navigation", 0.02, 0.18),
+    treasureRadius: Math.min(0.37, 0.28 + Math.max(0, teamSkillLevel(s, "navigation") - 1) * 0.01),
+    repairBonus: skillBonus(s, "repair", 0.03, 0.27),
+    medicalRecovery: skillBonus(s, "medical", 0.04, 0.36),
+    medicalTarget: Math.min(5, Math.max(0, teamSkillLevel(s, "medical") - 1)),
+    researchDiscount: skillBonus(s, "research", 0.02, 0.18),
+    botanyGrowth: skillBonus(s, "botany", 0.025, 0.225),
+    botanyYield: skillBonus(s, "botany", 0.02, 0.18),
+    weaponDamage: skillBonus(s, "weapons", 0.025, 0.225),
+    weaponRadius: Math.min(0.036, Math.max(0, teamSkillLevel(s, "weapons") - 1) * 0.004),
+    weaponCooldownDiscount: skillBonus(s, "weapons", 0.02, 0.18),
+    refiningYield: skillBonus(s, "refining", 0.025, 0.225),
+    refiningTimeDiscount: skillBonus(s, "refining", 0.02, 0.18),
+    miningYield: skillBonus(s, "mining", 0.03, 0.27),
+    explorationBonus: skillBonus(s, "mining", 0.02, 0.18),
+    communicationDiscount: skillBonus(s, "communication", 0.02, 0.18),
+    scanPowerCost: Math.max(5, Math.round(8 * (1 - skillBonus(s, "communication", 0.03, 0.27)))),
+    performanceMorale: Math.min(7, Math.max(0, teamSkillLevel(s, "performance") - 1)),
+  };
+}
+function awardSkillXp(
+  crew: Crew | undefined, skillId: string, amount: number,
+): { awarded: number; level: number; leveledUp: boolean; text: string } {
+  if (!crew || crew.alive === false || !skillDefOf(skillId) || amount <= 0) {
+    return { awarded: 0, level: 1, leveledUp: false, text: "" };
+  }
+  crew.skills = normalizeSkills(crew.skills, starProfileOf(crew.starId)?.skills ?? []);
+  let skill = crew.skills.find((x) => x.id === skillId);
+  if (!skill) {
+    if (crew.skills.length >= 4) {
+      // Full skill list: practice still counts toward the primary skill.
+      skill = crew.skills[0]!;
+    } else {
+      skill = { id: skillId, xp: 0 };
+      crew.skills.push(skill);
+    }
+  }
+  const beforeLevel = skillLevelFromXp(skill.xp);
+  const beforeXp = skill.xp;
+  skill.xp = clamp(skill.xp + Math.round(amount), 0, SKILL_MAX_XP);
+  const awarded = skill.xp - beforeXp;
+  const level = skillLevelFromXp(skill.xp);
+  const def = skillDefOf(skill.id);
+  return {
+    awarded, level, leveledUp: level > beforeLevel,
+    text: awarded > 0
+      ? `${crew.name}的${def?.name ?? skill.id}經驗 +${awarded}（Lv${level}）${level > beforeLevel ? "，升級了！" : ""}`
+      : "",
+  };
+}
+function awardBestSkillXp(s: State, skillId: string, amount: number): string {
+  return awardSkillXp(bestSkillCrew(s, skillId), skillId, amount).text;
+}
+const LESSON_LINES = [
+  (t: Crew, st: Crew, skill: string) =>
+    `${t.name}把${st.name}拉到一旁特訓${skill}：「${t.catchphrase ?? "慢慢來。"}」${st.name}邊練邊笑：「地球上的演員老師都沒你嚴格。」`,
+  (t: Crew, st: Crew, skill: string) =>
+    `${st.name}向${t.name}請教${skill}，${t.name}示範完還補一句地球電影梗，兩人笑到差點忘了計時。`,
+  (t: Crew, st: Crew, skill: string) =>
+    `技能互教時間：${t.name}教${st.name}${skill}，${st.name}說這比在地球背台詞還實用，至少學完真的能救命。`,
+  (t: Crew, st: Crew, skill: string) =>
+    `${t.name}陪${st.name}複習${skill}，還用自己的口頭禪當節奏：「${t.catchphrase ?? "穩住。"}」效果意外地好。`,
+  (t: Crew, st: Crew, skill: string) =>
+    `${t.name}用 K-pop 應援節奏教${st.name}${skill}，全船跟著喊拍子，${st.name}笑說這比地球演唱會還熱血。`,
+  (t: Crew, st: Crew, skill: string) =>
+    `亞洲演藝梗時間：${t.name}教${st.name}${skill}時模仿地球綜藝主持人，${st.name}邊笑邊把步驟記得牢牢的。`,
+];
+/** One crew-teaches-crew lesson: XP really increases (server-capped), the
+ *  dialogue lands in crew OS and the mission log. Rotates teachers so the
+ *  whole roster grows, not just the current best. */
+function runSkillLesson(s: State, now: number, commits: string[]): boolean {
+  const alive = s.crew.filter((c) => c.alive !== false);
+  if (alive.length < 2) return false;
+  const teacher = alive[s.skillLessonCount % alive.length]!;
+  const teacherSkills = [...(teacher.skills ?? [])].sort((a, b) => b.xp - a.xp);
+  const skillId = teacherSkills[0]?.id ?? "leadership";
+  const student = alive
+    .filter((c) => c !== teacher)
+    .sort((a, b) => crewSkillXp(a, skillId) - crewSkillXp(b, skillId))[0];
+  if (!student) return false;
+  const studentAward = awardSkillXp(student, skillId, 14);
+  const teacherAward = awardSkillXp(teacher, skillId, 4);
+  const skillName = skillDefOf(skillId)?.name ?? skillId;
+  const line = LESSON_LINES[s.skillLessonCount % LESSON_LINES.length]!(teacher, student, skillName);
+  const xpText = [studentAward.text, teacherAward.text].filter(Boolean).join("；");
+  s.skillLessonCount += 1;
+  s.crewOs = [...s.crewOs, {
+    id: `skill-lesson-${now}-${s.skillLessonCount}`,
+    batchId: "ship-record",
+    crewName: teacher.name,
+    role: teacher.role,
+    model: "船上紀錄・技能教學",
+    text: `${line}${xpText ? `（${xpText}）` : ""}`,
+    tag: s.skillLessonCount % 3 === 0 ? "funny" as const : "normal" as const,
+    createdAt: now,
+    skillLesson: {
+      teacherName: teacher.name, studentName: student.name, skillId,
+      xp: 14, xpAwarded: studentAward.awarded, studentLevel: studentAward.level,
+    },
+  }].slice(-CREW_OS_MAX_ENTRIES);
+  commits.push(`技能教學：${crewDisplayName(teacher)}（${teacher.role}）教${crewDisplayName(student)}${skillName}，${xpText || "經驗已達上限"}`);
+  return true;
 }
 
 /** Pick a hero not already aboard and not already offered on another task. */
@@ -810,7 +1485,9 @@ function wastePerDay(s: State): number {
   return n * 0.55 + 0.8 + (s.tech.includes("greenhouse") ? 0.4 : 0);
 }
 function cruisePerDay(s: State): number {
-  return (engineOf(s.engineId).cruisePerDay ?? 0.6) * (heroPresent(s, "ironman") ? 0.7 : 1);
+  return (engineOf(s.engineId).cruisePerDay ?? 0.6) *
+    (heroPresent(s, "ironman") ? 0.7 : 1) *
+    (1 - crewEffects(s).navigationFuelDiscount);
 }
 const TYPICAL_LANDING_FUEL = 18;
 function fuelInfo(s: State) {
@@ -839,13 +1516,13 @@ function refineQuote(s: State, recipeId: string, batches: number) {
   for (const [k, v] of Object.entries(recipe.outputs)) {
     let per = v;
     if (recipe.id === "wasteToMethane" && k === "methane" && s.tech.includes("recycler")) per = 5;
-    outputs[k] = Math.round(per * batches * (refinery ? 1.4 : 1) * 10) / 10;
+    outputs[k] = Math.round(per * batches * (refinery ? 1.4 : 1) * (1 + crewEffects(s).refiningYield) * 10) / 10;
   }
   const inputs: Record<string, number> = {};
   for (const [k, v] of Object.entries(recipe.inputs)) inputs[k] = v * batches;
   return {
     recipe, inputs, outputs,
-    hours: (recipe.hours * batches) / (refinery ? 2 : 1),
+    hours: ((recipe.hours * batches) / (refinery ? 2 : 1)) * (1 - crewEffects(s).refiningTimeDiscount),
   };
 }
 /** Feedstock an explored body yields, by its (revealed) style. */
@@ -1088,11 +1765,12 @@ function resolveTreasurePass(s: State, now: number, commits: string[]): void {
   const treasure = s.treasures.find((x) => x.status === "available" && x.legFrom === s.leg!.fromId && x.legTo === s.leg!.toId);
   if (!treasure) return;
   const frac = legFrac(s);
-  const close = Math.abs(s.shipLateral - treasure.lateral) <= 0.28;
+  const close = Math.abs(s.shipLateral - treasure.lateral) <= crewEffects(s).treasureRadius;
   if (frac >= treasure.frac - 0.02 && close) {
     treasure.status = "collected";
     treasure.resolvedAt = now;
     treasure.rewardText = treasureReward(s, treasure);
+    awardBestSkillXp(s, "navigation", 8);
     s.treasureCollectedCount += 1;
     const msg = `🎁 偏航取得寶物：${treasure.icon}${treasure.name}（${treasure.rewardText}）。搖桿偏航靠近寶物點成功，飛船自動修正回原航線。`;
     s.lastSummary = msg;
@@ -1332,7 +2010,7 @@ function processDeaths(s: State, now: number, cause: string, commits: string[]):
     c.morale = 0;
     c.diedAt = now;
     c.deathCause = cause;
-    commits.push(`船員過世：${c.name}（${c.role}）${cause}，全船默哀，遺照已以黑白紀念形式留在船艙`);
+    commits.push(`船員過世：${crewDisplayName(c)}（${c.role}）${cause}，全船默哀，遺照已以黑白紀念形式留在船艙`);
     const speaker = aliveCrew(s)[0];
     s.crewOs = [
       ...s.crewOs,
@@ -1347,7 +2025,7 @@ function processDeaths(s: State, now: number, cause: string, commits: string[]):
         createdAt: now,
       },
     ].slice(-CREW_OS_MAX_ENTRIES);
-    s.lastSummary = `🕯 ${c.name}（${c.role}）過世了（${cause}）。船艙裡留下了黑白紀念照片。請盡快求救或補給，別再失去任何人。`;
+    s.lastSummary = `🕯 ${crewDisplayName(c)}（${c.role}）過世了（${cause}）。船艙裡留下了黑白紀念照片。請盡快求救或補給，別再失去任何人。`;
   }
   if (s.crew.length > 0 && aliveCrew(s).length === 0 && !s.missionEnded) {
     s.missionEnded = true;
@@ -1401,10 +2079,15 @@ function deliverSupply(s: State, m: SupplyMission, now: number, commits: string[
         joinText = `新船還帶來寵物${pet.icon}${pet.name}（${pet.species}），船員心情提升。`;
       }
     } else {
-      const cand = NEW_CREW_POOL.find((c) => !s.crew.some((x) => x.name === c.name)) ??
+      const nick = NEW_CREW_POOL.find((c) => !s.crew.some((x) => x.originalName === c.name || x.name === c.name)) ??
         { name: `新船員${s.shipGeneration}`, role: "科學家" };
-      s.crew.push({ name: cand.name, role: cand.role, health: 100, morale: 85, alive: true, diedAt: null, deathCause: null });
-      joinText = `新船員${cand.name}（${cand.role}）加入任務。`;
+      const joined = makeStarCrew(s, nick.name, nick.role, { random: true });
+      // The arriving star's own preferred role wins when it differs, so a
+      // botanist star does not board labelled as a miner.
+      const joinedProfile = starProfileOf(joined.starId);
+      if (joinedProfile) joined.role = joinedProfile.preferredRole;
+      s.crew.push(joined);
+      joinText = `新船員${crewDisplayName(joined)}（${joined.role}・${joined.age} 歲，主技能${skillDefOf(joined.skills?.[0]?.id ?? "")?.name ?? ""} Lv${joined.skills?.[0] ? skillLevelFromXp(joined.skills[0].xp) : 1}）從地球新船加入任務。`;
     }
     s.waitingForRescue = false;
     const msg = `🚀 地球救援船抵達！全員換上新飛船「${s.shipName}」（第 ${s.shipGeneration} 代，取代${oldShip}），船體全新、物資補給：食物 +180、水 +250、氧氣 +120、零件 +30，燃料依${engineOf(s.engineId).name}配給（${fuelText}，另甲烷 +40、液氧 +30 備用）。舊燃料存量保留，可精煉轉換。${upgradeText}${joinText}`;
@@ -1601,7 +2284,7 @@ function advance(s: State, now: number): string[] {
     return crewElapsedSec > 0 ? Math.min(1, remaining / crewElapsedSec) : 1;
   };
   const fx = {
-    speedFactor: 1 + 0.25 * heroFraction("ironman"),
+    speedFactor: (1 + 0.25 * heroFraction("ironman")) * crewEffects(s).navigationSpeed,
     fuelFactor: 1 - 0.3 * heroFraction("ironman"),
     plantFactor: Math.min(
       2.2,
@@ -1655,6 +2338,7 @@ function advance(s: State, now: number): string[] {
     const recipe = REFINE_RECIPES.find((r) => r.id === refining.recipeId);
     s.fuelSystem.totalRefined += 1;
     s.fuelSystem.refining = null;
+    awardBestSkillXp(s, "refining", 10);
     const msg = `🧪 精煉完成：${recipe?.name ?? "燃料精煉"}（${refining.batches} 批）產出 ${gained}，已入庫。`;
     commits.push(msg);
     if (realElapsed <= 3600) s.lastSummary = msg;
@@ -1689,7 +2373,7 @@ function advance(s: State, now: number): string[] {
   // Greenhouse growth: crew game-time (offline included, capped with the
   // rest of advance), faster with the 太空溫室 tech. Mature plants give a
   // small oxygen trickle; a mature fruit tree gives more.
-  const growthRate = (s.tech.includes("greenhouse") ? 1.5 : 1) * fx.plantFactor;
+  const growthRate = (s.tech.includes("greenhouse") ? 1.5 : 1) * fx.plantFactor * (1 + crewEffects(s).botanyGrowth);
   for (const plant of s.greenhouse.plots) {
     if (!plant) continue;
     const crop = cropOf(plant.cropId);
@@ -1704,21 +2388,31 @@ function advance(s: State, now: number): string[] {
   const starving = res(s, "food") <= 0 || res(s, "water") <= 0 || res(s, "oxygen") <= 0;
   const petBonus = Math.min(10, s.pets.length * 5);
   for (const c of aliveCrew(s)) {
-    const moraleTarget = 55 + (res(s, "books") > 0 ? 15 : 0) + (s.tech.includes("greenhouse") ? 10 : 0) + fx.moraleBonus + petBonus - (starving ? 35 : 0);
+    const moraleTarget = 55 + (res(s, "books") > 0 ? 15 : 0) + (s.tech.includes("greenhouse") ? 10 : 0) + fx.moraleBonus + crewEffects(s).leadershipMorale + crewEffects(s).performanceMorale + petBonus - (starving ? 35 : 0);
     c.morale = clamp(c.morale + (moraleTarget - c.morale) * Math.min(1, crewDays * 0.2), 0, 100);
     if (starving) {
       // Supplies truly gone: health falls fast (oxygen worst), and a crew
       // member at 0 health dies — memorial portrait, log, mourning OS.
-      const rate = res(s, "oxygen") <= 0 ? 18 : res(s, "water") <= 0 ? 12 : 8;
+      const rate = (res(s, "oxygen") <= 0 ? 18 : res(s, "water") <= 0 ? 12 : 8) *
+        (1 - crewEffects(s).medicalRecovery * 0.5);
       c.health = clamp(c.health - rate * crewDays, 0, 100);
     } else {
-      const healthTarget = Math.min(100, 92 + 8 * fx.captain);
-      c.health = clamp(c.health + (healthTarget - c.health) * Math.min(1, crewDays * (0.1 + 0.15 * fx.captain)), 5, 100);
+      const healthTarget = Math.min(100, 92 + 8 * fx.captain + crewEffects(s).medicalTarget);
+      c.health = clamp(c.health + (healthTarget - c.health) * Math.min(1, crewDays * (0.1 + 0.15 * fx.captain) * (1 + crewEffects(s).medicalRecovery)), 5, 100);
     }
   }
   if (starving) {
     const cause = res(s, "oxygen") <= 0 ? "因氧氣耗盡" : res(s, "water") <= 0 ? "因飲用水耗盡" : "因食物耗盡";
     processDeaths(s, now, cause, commits);
+  }
+
+  // Crew skill teaching: about one lesson per crew game-day (offline
+  // included, capped per read so a long absence does not flood the log).
+  if (aliveCrew(s).length >= 2 && s.crewGameSec - s.lastSkillLessonCrewSec >= 86400) {
+    const due = Math.floor((s.crewGameSec - s.lastSkillLessonCrewSec) / 86400);
+    const lessons = Math.min(3, due);
+    for (let i = 0; i < lessons; i++) runSkillLesson(s, now, commits);
+    s.lastSkillLessonCrewSec = s.crewGameSec - ((s.crewGameSec - s.lastSkillLessonCrewSec) % 86400);
   }
 
   if (s.phase === "traveling" && s.leg && !s.pendingEvent && travelGameSec > 0) {
@@ -1905,6 +2599,13 @@ async function loadState(ctx: Ctx): Promise<State> {
   merged.crew = (parsed.crew ?? []).map((c) => ({
     ...c, alive: c.alive ?? true, diedAt: c.diedAt ?? null, deathCause: c.deathCause ?? null,
   }));
+  // v11: star personas + skills for the existing roster. Role, health,
+  // morale and the original nickname are preserved; nothing resets.
+  merged.crewProfileVersion = parsed.crewProfileVersion ?? 1;
+  merged.lastSkillLessonCrewSec = typeof parsed.lastSkillLessonCrewSec === "number"
+    ? parsed.lastSkillLessonCrewSec : Math.max(0, (parsed.crewGameSec ?? 0) - 86400);
+  merged.skillLessonCount = parsed.skillLessonCount ?? 0;
+  ensureCrewProfiles(merged);
   merged.shipName = parsed.shipName ?? "台北號";
   merged.shipGeneration = parsed.shipGeneration ?? 1;
   merged.pets = Array.isArray(parsed.pets) ? parsed.pets : [];
@@ -2129,6 +2830,17 @@ const stateSchema = z.object({
   crew: z.array(z.object({
     name: z.string(), role: z.string(), health: z.number(), morale: z.number(),
     alive: z.boolean().optional(), diedAt: z.number().nullable().optional(), deathCause: z.string().nullable().optional(),
+    originalName: z.string().optional(), starId: z.string().optional(),
+    starName: z.string().optional(), shortName: z.string().optional(),
+    age: z.number().optional(), personality: z.array(z.string()).optional(),
+    catchphrase: z.string().optional(), habit: z.string().optional(),
+    earthActorNote: z.string().optional(),
+    avatar: z.object({
+      skin: z.string(), hair: z.string(), hairStyle: z.string(),
+      outfit: z.string(), accent: z.string(), accessory: z.string(),
+    }).optional(),
+    skills: z.array(z.object({ id: z.string(), xp: z.number() })).optional(),
+    profileModel: z.string().optional(), profileUpdatedAt: z.number().nullable().optional(),
   })),
   engineId: z.string(),
   resources: z.record(z.string(), z.number()),
@@ -2311,6 +3023,9 @@ const stateSchema = z.object({
     lastNearbyScanAt: z.number(), lowFuelWarned: z.boolean(),
     totalBurned: z.number(), totalRefined: z.number(),
   }),
+  crewProfileVersion: z.number(),
+  lastSkillLessonCrewSec: z.number(),
+  skillLessonCount: z.number(),
 });
 
 const catalogSchema = z.object({
@@ -2371,6 +3086,21 @@ const catalogSchema = z.object({
     id: z.string(), name: z.string(), color: z.string(), accent: z.string(),
     resource: z.string(), ring: z.string(), desc: z.string(),
   })),
+  crewSkills: z.array(z.object({
+    id: z.string(), name: z.string(), icon: z.string(), effect: z.string(),
+  })),
+  starCrewPool: z.array(z.object({
+    id: z.string(), starName: z.string(), shortName: z.string(), preferredRole: z.string(),
+    age: z.number(), personality: z.array(z.string()), catchphrase: z.string(),
+    habit: z.string(), earthActorNote: z.string(),
+    avatar: z.object({
+      skin: z.string(), hair: z.string(), hairStyle: z.string(),
+      outfit: z.string(), accent: z.string(), accessory: z.string(),
+    }),
+    skills: z.array(z.object({ id: z.string(), xp: z.number() })),
+  })),
+  skillXpPerLevel: z.number(),
+  skillMaxLevel: z.number(),
   explorationRewards: z.array(
     z.object({
       size: z.number(), food: z.number(), water: z.number(), parts: z.number(), seeds: z.number(),
@@ -2399,6 +3129,13 @@ const catalog = {
   weapons: WEAPONS.map((w) => ({ ...w })),
   beamColors: BEAM_COLORS.map((c) => ({ ...c })),
   planetStyles: PLANET_STYLES.map((s) => ({ ...s })),
+  crewSkills: CREW_SKILLS.map((x) => ({ ...x })),
+  starCrewPool: STAR_CREW_POOL.map((x) => ({
+    ...x, personality: [...x.personality], avatar: { ...x.avatar },
+    skills: x.skills.map((sk) => ({ id: sk.id, xp: sk.xp })),
+  })),
+  skillXpPerLevel: SKILL_XP_PER_LEVEL,
+  skillMaxLevel: SKILL_MAX_LEVEL,
   explorationRewards: EXPLORATION_SIZES.map((size) => ({
     size,
     ...(EXPLORATION_REWARDS[size] ?? { food: 40, water: 50, parts: 8, seeds: 1 }),
@@ -2414,7 +3151,7 @@ function boostedReward(
   s: State,
   reward: { food: number; water: number; parts: number; seeds: number },
 ): { food: number; water: number; parts: number; seeds: number } {
-  const factor = 1 + heroEffects(s).explorationBonus;
+  const factor = 1 + Math.min(0.65, heroEffects(s).explorationBonus + crewEffects(s).explorationBonus);
   return {
     food: Math.round(reward.food * factor),
     water: Math.round(reward.water * factor),
@@ -2449,7 +3186,7 @@ function answerCost(
     (task.timelyLocked ? 1 : 0.7) *
     Math.max(0.4, 1 - progressRatio * 0.6) *
     Math.max(0.6, 1 - task.hintsUsed * 0.1) *
-    (1 - heroEffects(s).answerDiscount);
+    (1 - heroEffects(s).answerDiscount) * (1 - crewEffects(s).communicationDiscount);
   const minimums: Record<string, number> = { food: 5, water: 6, parts: 2 };
   const cost: Record<string, number> = {};
   for (const [k, v] of Object.entries(base[size] ?? base[7]!)) {
@@ -2469,7 +3206,92 @@ const crewOsEntrySchema = z.object({
   text: z.string(),
   tag: z.enum(["normal", "funny", "argument", "important"]),
   createdAt: z.number(),
+  skillLesson: z.object({
+    teacherName: z.string(), studentName: z.string(), skillId: z.string(),
+    xp: z.number(), xpAwarded: z.number(), studentLevel: z.number(),
+  }).optional(),
 });
+
+// Unified scan (merged 2026-12-12): the old free "AI 掃描新行星" (scanPlanet,
+// generated a new planet straight into the explored list, no cost/cooldown)
+// and the later "AI 附近探測" (scanNearby, power 8 + 15-min cooldown, listed
+// nearby landable asteroids/small planets) overlapped, so one manual scan now
+// does both: (a) discover + register a new planet, (b) refresh the nearby
+// exploration candidate list. One power cost, one cooldown. Both legacy
+// action names delegate here so old clients keep working; automatic scans
+// every 3-6h still only refresh candidates (no planet spam).
+async function runUnifiedScan(ctx: Ctx, s: State): Promise<{ message: string; commit: string }> {
+  if (s.phase === "prelaunch") throw new Error("發射後才能進行 AI 掃描與附近探測。");
+  if (s.missionEnded) throw new Error("任務已結束，無法掃描。");
+  const now = Date.now();
+  const cooldownMs = 15 * 60_000;
+  const since = now - (s.fuelSystem.lastNearbyScanAt || 0);
+  if (s.fuelSystem.lastNearbyScanAt > 0 && since < cooldownMs) {
+    throw new Error(`AI 掃描冷卻中，還需約 ${Math.ceil((cooldownMs - since) / 60000)} 分鐘才能再掃（掃描與附近探測已整合，冷卻共用）；目前附近清單還有 ${s.nearbyCandidates.length} 個候選可選，下次自動探測約 ${new Date(s.nextExplorationAt).toLocaleTimeString("zh-TW", { timeZone: "Asia/Taipei", hour12: false })}。`);
+  }
+  const scanPowerCost = crewEffects(s).scanPowerCost;
+  if (res(s, "power") < scanPowerCost) {
+    throw new Error(`電力不足，AI 掃描與附近探測需要 ${scanPowerCost} 單位電力（目前 ${Math.floor(res(s, "power"))}）。等太陽能充電（目前約 +${fuelInfo(s).solarPowerPerDay}/遊戲日）後再掃。`);
+  }
+  s.resources.power = res(s, "power") - scanPowerCost;
+  awardBestSkillXp(s, "communication", 4);
+  awardBestSkillXp(s, "research", 3);
+  const near = destOf(s.leg?.toId ?? s.currentId).name;
+  const where = s.leg
+    ? `${destOf(s.leg.fromId).name}前往${destOf(s.leg.toId).name}的航線上（已飛 ${Math.round(legFrac(s) * 100)}%）`
+    : `${destOf(s.currentId).name}附近`;
+  const scanStyle = randomStyle(s);
+  let planetName = "";
+  let planetDesc = "";
+  let planetResource: string = scanStyle.resource;
+  let aiNames: { name: string; hint: string }[] | undefined;
+  try {
+    const generated = await ctx.inference.complete(
+      `為一款繁體中文宇宙任務遊戲做一次 AI 掃描，飛船目前在「${where}」。同時給兩部分：(1) 在「${near}」附近新發現一顆行星，風格已隨機決定為「${scanStyle.name}」（${scanStyle.desc}），給有想像力的中文名字、一句話描述（符合${scanStyle.name}地表）、富含的一種資源（氦-3、稀有金屬、水冰、鐵礦、反物質微粒、奇異物質其中之一）；(2) 3 個附近可探險天體候選，每個給中文短名（2-5字，不要加星球/小行星後綴）和一句類型提示（例如「疑似冰質小行星，表面有水冰反光」）。`,
+      {
+        schema: z.object({
+          planet: z.object({
+            name: z.string().min(2).max(16),
+            desc: z.string().min(6).max(80),
+            resource: z.string().min(2).max(16),
+          }),
+          candidates: z.array(z.object({
+            name: z.string().min(2).max(10),
+            hint: z.string().min(4).max(40),
+          })).min(3).max(3),
+        }),
+        timeout_secs: 30,
+      },
+    );
+    planetName = generated.planet.name;
+    planetDesc = generated.planet.desc;
+    planetResource = generated.planet.resource;
+    aiNames = generated.candidates;
+  } catch {
+    const names = ["新竹星", "福爾摩沙-9", "玉山星", "黑潮星", "蘭嶼星", "澎湖星", "阿里山星", "墾丁星", "望舒星", "琉璃星", "霜華星", "虹橋星"];
+    planetName = names[(s.scanCount + Math.floor(rng(s) * names.length)) % names.length] ?? "新行星";
+    planetDesc = `在${near}附近掃描到的${scanStyle.name}：${scanStyle.desc}`;
+    aiNames = undefined; // deterministic candidate names still work
+  }
+  const planet: Planet = {
+    id: `p${now}`,
+    name: planetName,
+    type: scanStyle.name,
+    desc: planetDesc,
+    resource: planetResource,
+    color: scanStyle.color, style: scanStyle.id, accent: scanStyle.accent,
+    diameterKm: scanStyle.id === "gas" ? 60000 + Math.round(rng(s) * 70000) : 3500 + Math.round(rng(s) * 42000),
+    ring: scanStyle.ring, exploredAt: now, source: "掃描發現",
+  };
+  s.scanCount += 1;
+  s.discovered = [planet, ...s.discovered.filter((d) => d.name !== planet.name)].slice(0, 24);
+  upsertExplored(s, exploredFromPlanet(planet, "掃描發現", now, `掃描發現${planet.name}（${planet.type}），細節已解鎖。`));
+  pathHere(s, "exploration", `🔭 發現${planet.name}`, `掃描發現${planet.type}「${planet.name}」，富含${planet.resource}。${planet.desc}`, "actual", now);
+  const nearbyMessage = runNearbyScan(s, now, aiNames);
+  const message = `🔭 AI 掃描與附近探測完成（電力 -${scanPowerCost}，通訊技能折抵，冷卻 15 分鐘）：① 掃描發現新行星「${planet.name}」（${planet.type}），富含${planet.resource}，已加入已探險清單（目前 ${s.exploredBodies.length} 個天體，點清單可放大看地表）。${planet.desc} ② ${nearbyMessage}`;
+  const commit = `AI 掃描與附近探測（手動，耗電力 ${scanPowerCost}）：發現新行星「${planet.name}」（${planet.type}，富含${planet.resource}）＋附近候選 ${s.nearbyCandidates.map((c) => `${c.sourceName}（${c.bearing} ${c.distanceKm.toLocaleString()} km、預估${c.estResource}、難度${c.difficulty}、降落耗燃料 ${c.fuelCost}）`).join("、")}`;
+  return { message, commit };
+}
 
 export const Actions = {
   getState: defineAction({
@@ -2530,7 +3352,7 @@ export const Actions = {
 
   appendCrewOs: defineAction({
     description:
-      "接收外部（VM 上 Ollama 不同模型）產生的船員 OS 對話批次並存入單一任務線：batchId 冪等去重，funny/argument/important 會以「船員 OS 精選」寫入任務紀錄供 review，normal 只進船員 OS 區。",
+      "接收外部（VM 上 Ollama/llama 不同模型）產生的船員 OS 對話批次並存入單一任務線：batchId 冪等去重，funny/argument/important 會以「船員 OS 精選」寫入任務紀錄供 review，normal 只進船員 OS 區。船員以原暱稱為主名（與任務日誌一致），可用原暱稱、明星原名或短名對應，伺服器存入時統一用原暱稱，精選進任務紀錄時旁邊附明星原名（例如「阿哲 · 小勞勃·道尼」）；entry 可附 skillLesson{teacherName,studentName,skillId,xp} 表示技能互相教學，伺服器驗證並發放經驗（每筆上限 20、每批上限 60、技能 Lv10 上限），教學會記錄進任務紀錄。對話可包含個性、口頭禪、技能教學、好笑互動與地球演員/K-pop 笑話。",
     request: z.object({
       batchId: z.string().trim().min(1).max(128),
       entries: z
@@ -2542,6 +3364,12 @@ export const Actions = {
             text: z.string().trim().min(1).max(500),
             tag: z.enum(["normal", "funny", "argument", "important"]),
             createdAt: z.number().int().min(0).max(4_102_444_800_000).optional(),
+            skillLesson: z.object({
+              teacherName: z.string().trim().min(1).max(40),
+              studentName: z.string().trim().min(1).max(40),
+              skillId: z.string().trim().min(1).max(30),
+              xp: z.number().int().min(1).max(30),
+            }).optional(),
           }),
         )
         .min(1)
@@ -2552,6 +3380,8 @@ export const Actions = {
       duplicate: z.boolean(),
       added: z.number(),
       highlighted: z.number(),
+      skillLessonsApplied: z.number(),
+      skillXpAwarded: z.number(),
       message: z.string(),
     }),
     async handler(ctx, args) {
@@ -2562,6 +3392,8 @@ export const Actions = {
           duplicate: true,
           added: 0,
           highlighted: 0,
+          skillLessonsApplied: 0,
+          skillXpAwarded: 0,
           message: `批次 ${args.batchId} 已寫入過，略過不重複。`,
         };
       }
@@ -2572,31 +3404,69 @@ export const Actions = {
         argument: "吵架",
         important: "重要",
       };
+      // Normalize speaker aliases (star name / original nickname / short
+      // name) to the current crew file, and apply any skill-teaching XP
+      // the dialogue claims — validated and capped server-side.
+      let skillLessonsApplied = 0;
+      let skillXpAwarded = 0;
+      const lessonCommits: string[] = [];
       const entries: CrewOsEntry[] = args.entries
-        .map((e, i) => ({
-          id: `${args.batchId}:${i}`,
-          batchId: args.batchId,
-          crewName: e.crewName,
-          role: e.role,
-          model: e.model,
-          text: e.text,
-          tag: e.tag,
-          // Clamp future timestamps so folding/sorting stays sane.
-          createdAt: Math.min(e.createdAt ?? now, now),
-        }))
+        .map((e, i) => {
+          const speaker = findCrewByAnyName(s, e.crewName);
+          let skillLesson: CrewOsEntry["skillLesson"];
+          if (e.skillLesson && skillXpAwarded < 60) {
+            const teacher = findCrewByAnyName(s, e.skillLesson.teacherName);
+            const student = findCrewByAnyName(s, e.skillLesson.studentName);
+            if (
+              teacher && student && teacher !== student &&
+              teacher.alive !== false && student.alive !== false &&
+              skillDefOf(e.skillLesson.skillId)
+            ) {
+              const xp = Math.min(20, e.skillLesson.xp, 60 - skillXpAwarded);
+              const award = awardSkillXp(student, e.skillLesson.skillId, xp);
+              awardSkillXp(teacher, e.skillLesson.skillId, Math.max(1, Math.floor(xp / 3)));
+              skillLessonsApplied += 1;
+              skillXpAwarded += award.awarded;
+              skillLesson = {
+                teacherName: teacher.name, studentName: student.name,
+                skillId: e.skillLesson.skillId, xp,
+                xpAwarded: award.awarded, studentLevel: award.level,
+              };
+              lessonCommits.push(
+                `技能教學（船員 OS・${e.model}）：${crewDisplayName(teacher)}教${crewDisplayName(student)}${skillDefOf(e.skillLesson.skillId)?.name ?? e.skillLesson.skillId}，${award.text || "經驗已達上限"}`,
+              );
+              s.lastSkillLessonCrewSec = s.crewGameSec;
+              s.skillLessonCount += 1;
+            }
+          }
+          return {
+            id: `${args.batchId}:${i}`,
+            batchId: args.batchId,
+            crewName: speaker?.name ?? e.crewName,
+            role: speaker?.role ?? e.role,
+            model: e.model,
+            text: e.text,
+            tag: e.tag,
+            // Clamp future timestamps so folding/sorting stays sane.
+            createdAt: Math.min(e.createdAt ?? now, now),
+            ...(skillLesson ? { skillLesson } : {}),
+          };
+        })
         .sort((a, b) => a.createdAt - b.createdAt);
       s.crewOs = [...s.crewOs, ...entries].slice(-CREW_OS_MAX_ENTRIES);
       s.crewOsBatchIds = [...s.crewOsBatchIds, args.batchId].slice(-CREW_OS_MAX_BATCH_IDS);
       await saveState(ctx, s);
       // Highlights go to the mission log for review; normal chatter does not
       // flood it. Batch-id dedupe above guarantees no duplicate highlights.
+      for (const m of lessonCommits) await addCommit(ctx, m);
       let highlighted = 0;
       for (const e of entries) {
         if (e.tag === "normal") continue;
         highlighted += 1;
+        const speaker = findCrewByAnyName(s, e.crewName);
         await addCommit(
           ctx,
-          `船員 OS 精選【${tagLabel[e.tag]}】${e.crewName}（${e.role}・${e.model}）：「${e.text}」`,
+          `船員 OS 精選【${tagLabel[e.tag]}】${speaker ? crewDisplayName(speaker) : e.crewName}（${e.role}・${e.model}）：「${e.text}」`,
           e.createdAt,
         );
       }
@@ -2606,7 +3476,76 @@ export const Actions = {
         duplicate: false,
         added: entries.length,
         highlighted,
-        message: `已寫入 ${entries.length} 筆船員 OS 對話，其中 ${highlighted} 筆精選進任務紀錄。`,
+        skillLessonsApplied,
+        skillXpAwarded,
+        message: `已寫入 ${entries.length} 筆船員 OS 對話，其中 ${highlighted} 筆精選進任務紀錄${skillLessonsApplied > 0 ? `，並完成 ${skillLessonsApplied} 次技能教學（經驗 +${skillXpAwarded}）` : ""}。`,
+      };
+    },
+  }),
+
+  updateCrewProfiles: defineAction({
+    description:
+      "接收外部 llama/Ollama 為每位船員產生的個性檔案並寫入任務線：以原暱稱為主名對應船員（明星原名或短名也可），回報與紀錄以「暱稱 · 明星原名」呈現，可更新年紀、個性特質（2-3 個）、口頭禪、習慣、地球演員/K-pop 笑話梗與專業技能經驗。伺服器驗證上限（年紀 18-80、技能最多 4 項、經驗不倒退且不超過 Lv10 上限），不改變職務、健康、心情與任務進度。",
+    request: z.object({
+      model: z.string().trim().min(1).max(80),
+      entries: z.array(z.object({
+        crewName: z.string().trim().min(1).max(40),
+        age: z.number().int().min(18).max(80).optional(),
+        personality: z.array(z.string().trim().min(1).max(30)).min(2).max(3).optional(),
+        catchphrase: z.string().trim().min(1).max(80).optional(),
+        habit: z.string().trim().min(1).max(160).optional(),
+        earthActorNote: z.string().trim().min(1).max(240).optional(),
+        skills: z.array(z.object({
+          id: z.string().trim().min(1).max(30),
+          xp: z.number().int().min(0).max(SKILL_MAX_XP),
+        })).min(2).max(4).optional(),
+      })).min(1).max(8),
+    }),
+    response: z.object({
+      ok: z.boolean(), updated: z.number(), skipped: z.number(), message: z.string(),
+    }),
+    async handler(ctx, args) {
+      const s = await tick(ctx);
+      let updated = 0;
+      let skipped = 0;
+      const names: string[] = [];
+      for (const entry of args.entries) {
+        const crew = findCrewByAnyName(s, entry.crewName);
+        if (!crew) { skipped += 1; continue; }
+        if (entry.age !== undefined) crew.age = clamp(entry.age, 18, 80);
+        if (entry.personality) crew.personality = entry.personality.slice(0, 3);
+        if (entry.catchphrase) crew.catchphrase = entry.catchphrase;
+        if (entry.habit) crew.habit = entry.habit;
+        if (entry.earthActorNote) crew.earthActorNote = entry.earthActorNote;
+        if (entry.skills) {
+          const submitted = normalizeSkills(entry.skills, crew.skills ?? []);
+          // XP never goes backwards: llama profiles can raise proficiency,
+          // mission-earned progress is preserved.
+          crew.skills = submitted.map((sk) => ({
+            id: sk.id,
+            xp: Math.max(sk.xp, crewSkillXp(crew, sk.id)),
+          }));
+          for (const old of normalizeSkills(crew.skills, [])) {
+            if (!crew.skills.some((x) => x.id === old.id) && crew.skills.length < 4) {
+              crew.skills.push(old);
+            }
+          }
+        }
+        crew.profileModel = args.model;
+        crew.profileUpdatedAt = Date.now();
+        updated += 1;
+        names.push(`${crewDisplayName(crew)}（${crew.role}）`);
+      }
+      if (updated > 0) {
+        await saveState(ctx, s);
+        await addCommit(ctx, `船員檔案更新（${args.model}）：${names.join("、")}的年紀、個性與專業技能已寫入`);
+        ctx.invalidateQueries();
+      }
+      return {
+        ok: true, updated, skipped,
+        message: updated > 0
+          ? `已用 ${args.model} 更新 ${updated} 位船員檔案：${names.join("、")}。${skipped > 0 ? `另有 ${skipped} 筆找不到對應船員，已略過。` : ""}`
+          : "沒有找到對應船員，檔案未更新。請用原暱稱、明星原名或短名對應。",
       };
     },
   }),
@@ -2700,7 +3639,12 @@ export const Actions = {
       s.launchedAt = now;
       s.lastTickAt = now;
       s.speed = SPEEDS.includes(args.speed as (typeof SPEEDS)[number]) ? args.speed : 60;
-      s.crew = args.crew.map((c) => ({ name: c.name, role: c.role, health: 100, morale: 85, alive: true, diedAt: null, deathCause: null }));
+      s.crew = [];
+      for (const c of args.crew) {
+        s.crew.push(makeStarCrew(s, c.name, c.role, { health: 100, morale: 85 }));
+      }
+      s.lastSkillLessonCrewSec = 0;
+      s.skillLessonCount = 0;
       s.shipName = "台北號";
       s.shipGeneration = 1;
       s.engineId = engine.id;
@@ -2726,7 +3670,7 @@ export const Actions = {
         detail: "從地球・台北升空，飛行路徑從這裡開始記錄。",
         legFrom: "earth", legTo: "moon", frac: 0, lateral: 0, segment: "actual",
       });
-      s.lastSummary = `火箭已從台北升空，進入地球軌道。${args.crew.length} 名船員、${engine.name}（吃${engine.fuelLabel}）、總重 ${weight} kg。燃料配給：${launchFuel || "無"}；太陽能板 ${s.fuelSystem.solarPanels} 組每天充電，船員廢棄物也可分解產甲烷。下令航向月球吧！`;
+      s.lastSummary = `火箭已從台北升空，進入地球軌道。${args.crew.length} 名船員（${s.crew.map((c) => `${crewDisplayName(c)}・${c.role}`).join("、")}）、${engine.name}（吃${engine.fuelLabel}）、總重 ${weight} kg。燃料配給：${launchFuel || "無"}；太陽能板 ${s.fuelSystem.solarPanels} 組每天充電，船員廢棄物也可分解產甲烷。下令航向月球吧！`;
       await saveState(ctx, s);
       await addCommit(ctx, `發射：台北升空，${args.crew.length} 名船員，${engine.name}，總重 ${weight} kg`);
       ctx.invalidateQueries();
@@ -2749,9 +3693,13 @@ export const Actions = {
       if (!dest || dest.id === s.currentId) throw new Error("請選擇目前位置以外的目的地。");
       const from = destOf(s.currentId);
       const distanceKm = Math.max(Math.abs(dest.distFromEarthKm - from.distFromEarthKm), 100_000);
-      const departFuel = Math.round(12 + 18 * Math.log10(1 + distanceKm / 1_000_000));
+      const departFuel = Math.max(1, Math.round(
+        (12 + 18 * Math.log10(1 + distanceKm / 1_000_000)) *
+        (1 - crewEffects(s).navigationFuelDiscount),
+      ));
       const burn = requireFuel(s, departFuel, `出發航向${dest.name}`);
-      const travelGameSec = distanceKm / (engineOf(s.engineId).speedKmS * heroEffects(s).speedFactor);
+      const navXp = awardBestSkillXp(s, "navigation", 4);
+      const travelGameSec = distanceKm / (engineOf(s.engineId).speedKmS * heroEffects(s).speedFactor * crewEffects(s).navigationSpeed);
       const fromId = s.currentId;
       s.leg = { fromId, toId: dest.id, distanceKm, traveledKm: 0, departedAt: Date.now() };
       s.phase = "traveling";
@@ -2764,7 +3712,7 @@ export const Actions = {
         detail: `原定航線 ${from.name} → ${dest.name}（虛線）；實際路徑（實線）與偏航段（橘色）會記錄在飛行路徑圖上。`,
         legFrom: fromId, legTo: dest.id, frac: 0, lateral: 0, segment: "actual",
       });
-      s.lastSummary = `已離開${from.name}，航向${dest.name}。距離約 ${Math.round(distanceKm).toLocaleString()} km，以${engineOf(s.engineId).name}${heroPresent(s, "ironman") ? "（鋼鐵人加速 +25%）" : ""}需約 ${(travelGameSec / 86400).toFixed(1)} 個遊戲日。出發加速耗燃料 ${departFuel} 單位（${burn.detail}），巡航每天再耗約 ${cruisePerDay(s).toFixed(1)} 單位；可用燃料剩約 ${Math.floor(fuelAvailable(s))} 單位。`;
+      s.lastSummary = `已離開${from.name}，航向${dest.name}。距離約 ${Math.round(distanceKm).toLocaleString()} km，以${engineOf(s.engineId).name}${heroPresent(s, "ironman") ? "（鋼鐵人加速 +25%）" : ""}需約 ${(travelGameSec / 86400).toFixed(1)} 個遊戲日。出發加速耗燃料 ${departFuel} 單位（${burn.detail}，導航技能已折抵），巡航每天再耗約 ${cruisePerDay(s).toFixed(1)} 單位；可用燃料剩約 ${Math.floor(fuelAvailable(s))} 單位。${navXp ? ` ${navXp}。` : ""}`;
       await saveState(ctx, s);
       await addCommit(ctx, `航向 ${dest.name}（${Math.round(distanceKm).toLocaleString()} km）`);
       ctx.invalidateQueries();
@@ -2803,7 +3751,7 @@ export const Actions = {
       let message = "";
       if (args.choice === "approach") {
         if (ev.kind !== "blackhole") throw new Error("只有黑洞事件可以靠近觀測。");
-        const fuelCost = 15;
+        const fuelCost = Math.max(1, Math.round(15 * (1 - crewEffects(s).navigationFuelDiscount)));
         const burn = requireFuel(s, fuelCost, "靠近黑洞觀測");
         if (rng(s) < 0.62) {
           const dmg = Math.round((3 + rng(s) * 5) * defense);
@@ -2819,14 +3767,14 @@ export const Actions = {
           message = `靠${ev.bodyName ?? "黑洞"}太近了！引力拉扯船體受損 ${dmg}%、航程倒退 3%、船員驚魂未定，消耗燃料 ${fuelCost}（${burn.detail}）才掙脫。黑洞已記錄，下次繞遠一點。`;
         }
       } else if (args.choice === "detour") {
-        const fuelCost = 30;
+        const fuelCost = Math.max(1, Math.round(30 * (1 - crewEffects(s).navigationFuelDiscount)));
         const burn = requireFuel(s, fuelCost, "繞行");
         if (s.leg) s.leg.traveledKm = Math.max(0, s.leg.traveledKm - s.leg.distanceKm * 0.03);
         message = ev.kind === "blackhole"
           ? `繞行避開${ev.bodyName ?? "黑洞"}的引力範圍，消耗 ${fuelCost} 燃料（${burn.detail}），航程稍微拉長。黑洞吸積盤已記錄進已探險清單與飛行路徑。`
           : `成功繞開「${ev.title}」，消耗 ${fuelCost} 燃料（${burn.detail}），航程稍微拉長。`;
       } else if (args.choice === "flee") {
-        const fuelCost = 50;
+        const fuelCost = Math.max(1, Math.round(50 * (1 - crewEffects(s).navigationFuelDiscount)));
         const burn = requireFuel(s, fuelCost, "逃離");
         const dmg = Math.round((4 + rng(s) * 8) * defense);
         s.hull = clamp(s.hull - dmg, 1, 100);
@@ -2839,7 +3787,8 @@ export const Actions = {
         const missiles = res(s, "missiles");
         if (!hasLaser && missiles <= 0) throw new Error("沒有可用武器：需要雷射武器或飛彈才能迎戰。");
         if (!hasLaser) s.resources.missiles = missiles - 1;
-        const power = Math.min(0.95, (hasLaser ? 0.75 : 0.45) + (s.tech.includes("missileSys") ? 0.15 : 0) + (heroPresent(s, "thor") || heroPresent(s, "hulk") ? 0.15 : 0));
+        const power = Math.min(0.95, (hasLaser ? 0.75 : 0.45) + (s.tech.includes("missileSys") ? 0.15 : 0) + (heroPresent(s, "thor") || heroPresent(s, "hulk") ? 0.15 : 0) + crewEffects(s).weaponDamage * 0.5);
+        awardBestSkillXp(s, "weapons", 6);
         if (rng(s) < power) {
           const loot = 10 + Math.round(rng(s) * 20);
           s.resources.parts = res(s, "parts") + loot;
@@ -2922,7 +3871,8 @@ export const Actions = {
       const dest = destOf(s.currentId);
       s.resources.power = res(s, "power") - 5;
       s.mineCount += 1;
-      const yieldAmt = (1 + Math.floor(rng(s) * 3)) * heroEffects(s).mineFactor;
+      const yieldAmt = Math.ceil((1 + Math.floor(rng(s) * 3)) * heroEffects(s).mineFactor * (1 + crewEffects(s).miningYield));
+      const mineXp = awardBestSkillXp(s, "mining", 6);
       if (dest.mine) s.elements[dest.mine] = elem(s, dest.mine) + yieldAmt;
       let extra = "";
       if (dest.id === "mars" || dest.id === "saturn" || dest.id === "kuiper") {
@@ -2942,7 +3892,7 @@ export const Actions = {
       const feedText = applyKindRecord(s, mineFeed[dest.id] ?? {});
       if (feedText) extra += `，燃料原料入庫：${feedText}`;
       upsertExplored(s, exploredFromDestination(dest.id, "抵達停靠・採礦", Date.now(), `在${dest.name}採礦取得${dest.mineName}。`));
-      const message = `在${dest.name}採礦完成：${dest.mineName} +${yieldAmt}${extra}。${heroPresent(s, "hulk") ? "（浩克幫忙，產量 ×2）" : ""}`;
+      const message = `在${dest.name}採礦完成：${dest.mineName} +${yieldAmt}${extra}。${heroPresent(s, "hulk") ? "（浩克幫忙，產量 ×2）" : ""}${mineXp ? ` ${mineXp}。` : ""}`;
       s.lastSummary = message;
       await saveState(ctx, s);
       await addCommit(ctx, `採礦：${message}`);
@@ -2962,7 +3912,7 @@ export const Actions = {
       const tech = TECHS.find((t) => t.id === args.techId);
       if (!tech) throw new Error("找不到這項科技。");
       if (s.tech.includes(tech.id)) throw new Error("這項科技已經研發完成。");
-      const discount = heroEffects(s).researchDiscount;
+      const discount = Math.min(0.4, heroEffects(s).researchDiscount + crewEffects(s).researchDiscount);
       const effectiveCost: Record<string, number> = {};
       for (const [k, v] of Object.entries(tech.cost)) {
         effectiveCost[k] = Math.max(1, Math.ceil(v * (1 - discount)));
@@ -2977,7 +3927,8 @@ export const Actions = {
         if (v - fromElem > 0) s.resources[k] = res(s, k) - (v - fromElem);
       }
       s.tech.push(tech.id);
-      let message = `研發完成：${tech.name}。${tech.desc}${discount > 0 ? "（黑豹科技支援，材料成本 -25%）" : ""}`;
+      const researchXp = awardBestSkillXp(s, "research", 10);
+      let message = `研發完成：${tech.name}。${tech.desc}${discount > 0 ? `（材料成本 -${Math.round(discount * 100)}%：黑豹科技與船員研究技能）` : ""}${researchXp ? ` ${researchXp}。` : ""}`;
       const engineFor: Record<string, string> = {
         fusionEngine: "fusion",
         antimatterEngine: "antimatter",
@@ -3007,11 +3958,14 @@ export const Actions = {
       const s = await tick(ctx);
       if (s.hull >= 100) throw new Error("船體完整，不需要維修。");
       const thorAboard = heroPresent(s, "thor");
-      const partsCost = thorAboard ? 5 : 10;
+      const repairFx = crewEffects(s);
+      const partsCost = Math.max(3, Math.round((thorAboard ? 5 : 10) * (1 - repairFx.repairBonus)));
       if (res(s, "parts") < partsCost) throw new Error(`零件不足，維修需要 ${partsCost} 單位零件。`);
       s.resources.parts = res(s, "parts") - partsCost;
-      s.hull = clamp(s.hull + (thorAboard ? 30 : 20), 0, 100);
-      const message = `維修完成，船體完整度提升至 ${Math.round(s.hull)}%。${thorAboard ? "（雷神索爾協助，零件 -5、修復 +30%）" : ""}`;
+      const repairGain = Math.round((thorAboard ? 30 : 20) * (1 + repairFx.repairBonus));
+      s.hull = clamp(s.hull + repairGain, 0, 100);
+      const repairXp = awardBestSkillXp(s, "repair", 8);
+      const message = `維修完成（零件 -${partsCost}、船體 +${repairGain}%），船體完整度提升至 ${Math.round(s.hull)}%。${thorAboard ? "（雷神索爾協助）" : ""}維修技能讓成本降低、修復量提升。${repairXp ? ` ${repairXp}。` : ""}`;
       s.lastSummary = message;
       await saveState(ctx, s);
       await addCommit(ctx, `維修船體至 ${Math.round(s.hull)}%`);
@@ -3020,61 +3974,18 @@ export const Actions = {
     },
   }),
 
+
   scanPlanet: defineAction({
-    description: "以 AI 生成並登錄一顆新發現的行星（名稱、類型與資源），加入任務星圖。",
+    description: "（相容保留）AI 掃描與附近探測：一次掃描同時發現並登錄新行星（加入已探險清單）＋列出附近可探險天體候選；耗電力依通訊技能約 5-8，冷卻 15 分鐘。與 scanNearby 為同一整合功能。",
     request: z.object({ token: tokenField }),
     response: z.object({ ok: z.boolean(), message: z.string() }),
     async handler(ctx, args) {
       await requireControl(ctx, args.token);
       const s = await tick(ctx);
-      if (s.phase === "prelaunch") throw new Error("發射後才能掃描新行星。");
-      const near = destOf(s.leg?.toId ?? s.currentId).name;
-      const scanStyle = randomStyle(s);
-      let planet: Planet | null = null;
-      try {
-        const generated = await ctx.inference.complete(
-          `為一款繁體中文宇宙任務遊戲生成一顆新發現的行星，位於「${near}」附近。它的風格已隨機決定為「${scanStyle.name}」（${scanStyle.desc}）。給它一個有想像力的中文名字、行星類型（請用${scanStyle.name}）、一句話描述（要符合${scanStyle.name}地表），以及它富含的一種資源（氦-3、稀有金屬、水冰、鐵礦、反物質微粒、奇異物質其中之一）。`,
-          {
-            schema: z.object({
-              name: z.string().min(2).max(16),
-              type: z.string().min(2).max(16),
-              desc: z.string().min(6).max(80),
-              resource: z.string().min(2).max(16),
-            }),
-            timeout_secs: 30,
-          },
-        );
-        planet = {
-          id: `p${Date.now()}`,
-          name: generated.name,
-          type: scanStyle.name,
-          desc: generated.desc,
-          resource: generated.resource,
-          color: scanStyle.color, style: scanStyle.id, accent: scanStyle.accent,
-          diameterKm: scanStyle.id === "gas" ? 60000 + Math.round(rng(s) * 70000) : 3500 + Math.round(rng(s) * 42000),
-          ring: scanStyle.ring, exploredAt: Date.now(), source: "掃描發現",
-        };
-      } catch {
-        const names = ["新竹星", "福爾摩沙-9", "玉山星", "黑潮星", "蘭嶼星", "澎湖星", "阿里山星", "墾丁星", "望舒星", "琉璃星", "霜華星", "虹橋星"];
-        planet = {
-          id: `p${Date.now()}`,
-          name: names[(s.scanCount + Math.floor(rng(s) * names.length)) % names.length] ?? "新行星",
-          type: scanStyle.name,
-          desc: `在${near}附近掃描到的${scanStyle.name}：${scanStyle.desc}`,
-          resource: scanStyle.resource,
-          color: scanStyle.color, style: scanStyle.id, accent: scanStyle.accent,
-          diameterKm: scanStyle.id === "gas" ? 60000 + Math.round(rng(s) * 70000) : 3500 + Math.round(rng(s) * 42000),
-          ring: scanStyle.ring, exploredAt: Date.now(), source: "掃描發現",
-        };
-      }
-      s.scanCount += 1;
-      s.discovered = [planet, ...s.discovered.filter((d) => d.name !== planet!.name)].slice(0, 24);
-      upsertExplored(s, exploredFromPlanet(planet, "掃描發現", Date.now(), `掃描發現${planet.name}（${planet.type}），細節已解鎖。`));
-      pathHere(s, "exploration", `🔭 發現${planet.name}`, `掃描發現${planet.type}「${planet.name}」，富含${planet.resource}。${planet.desc}`, "actual", Date.now());
-      const message = `掃描發現新行星「${planet.name}」（${planet.type}），富含${planet.resource}，已加入已探險清單。${planet.desc}`;
+      const { message, commit } = await runUnifiedScan(ctx, s);
       s.lastSummary = message;
       await saveState(ctx, s);
-      await addCommit(ctx, `發現新行星：${planet.name}（${planet.type}）`);
+      await addCommit(ctx, commit);
       ctx.invalidateQueries();
       return { ok: true, message };
     },
@@ -3134,49 +4045,16 @@ export const Actions = {
 
   // ------------------------------------------ v10 nearby scan + refining
   scanNearby: defineAction({
-    description: "AI 附近探測：依目前位置與航向掃描附近小行星／小星球，列出候選清單（名稱、距離、方位、類型提示、預估資源、探險難度、降落燃料消耗）供選擇偏航探險；耗電力 8，冷卻 15 分鐘。自動探測每 3–6 小時也會掃一次。",
+    description: "AI 掃描與附近探測（整合舊掃描新行星）：一次掃描同時 (a) 發現並登錄新行星加入已探險清單、(b) 依目前位置與航向列出附近小行星／小星球候選（名稱、距離、方位、類型提示、預估資源、探險難度、降落燃料消耗）供選擇偏航探險；耗電力依通訊技能約 5-8，冷卻 15 分鐘。自動探測每 3–6 小時只更新候選清單。",
     request: z.object({ token: tokenField }),
     response: z.object({ ok: z.boolean(), message: z.string() }),
     async handler(ctx, args) {
       await requireControl(ctx, args.token);
       const s = await tick(ctx);
-      if (s.phase === "prelaunch") throw new Error("發射後才能探測附近天體。");
-      if (s.missionEnded) throw new Error("任務已結束，無法探測。");
-      const now = Date.now();
-      const cooldownMs = 15 * 60_000;
-      const since = now - (s.fuelSystem.lastNearbyScanAt || 0);
-      if (s.fuelSystem.lastNearbyScanAt > 0 && since < cooldownMs && s.nearbyCandidates.length > 0) {
-        throw new Error(`附近探測冷卻中，還需約 ${Math.ceil((cooldownMs - since) / 60000)} 分鐘才能再掃；目前清單還有 ${s.nearbyCandidates.length} 個候選可選，下次自動探測約 ${new Date(s.nextExplorationAt).toLocaleTimeString("zh-TW", { timeZone: "Asia/Taipei", hour12: false })}。`);
-      }
-      if (res(s, "power") < 8) {
-        throw new Error(`電力不足，AI 附近探測需要 8 單位電力（目前 ${Math.floor(res(s, "power"))}）。等太陽能充電（目前約 +${fuelInfo(s).solarPowerPerDay}/遊戲日）後再掃。`);
-      }
-      s.resources.power = res(s, "power") - 8;
-      const where = s.leg
-        ? `${destOf(s.leg.fromId).name}前往${destOf(s.leg.toId).name}的航線上（已飛 ${Math.round(legFrac(s) * 100)}%）`
-        : `${destOf(s.currentId).name}附近`;
-      let aiNames: { name: string; hint: string }[] | undefined;
-      try {
-        const generated = await ctx.inference.complete(
-          `為一款繁體中文宇宙任務遊戲想 3 個附近可探險天體的候選，飛船目前在「${where}」。每個給一個有想像力的中文短名（2-5字，不要加星球/小行星後綴）和一句類型提示（例如「疑似冰質小行星，表面有水冰反光」）。`,
-          {
-            schema: z.object({
-              candidates: z.array(z.object({
-                name: z.string().min(2).max(10),
-                hint: z.string().min(4).max(40),
-              })).min(3).max(3),
-            }),
-            timeout_secs: 25,
-          },
-        );
-        aiNames = generated.candidates;
-      } catch {
-        aiNames = undefined; // deterministic scan names still work
-      }
-      const message = runNearbyScan(s, now, aiNames);
+      const { message, commit } = await runUnifiedScan(ctx, s);
       s.lastSummary = message;
       await saveState(ctx, s);
-      await addCommit(ctx, `AI 附近探測（手動，耗電力 8）：掃到 ${s.nearbyCandidates.map((c) => `${c.sourceName}（${c.bearing} ${c.distanceKm.toLocaleString()} km、預估${c.estResource}、難度${c.difficulty}、降落耗燃料 ${c.fuelCost}）`).join("、")}`);
+      await addCommit(ctx, commit);
       ctx.invalidateQueries();
       return { ok: true, message };
     },
@@ -3246,7 +4124,8 @@ export const Actions = {
         .map(([k, v]) => `${kindName(k)} +${v}`).join("、");
       const inText = Object.entries(quote.inputs)
         .map(([k, v]) => `${kindName(k)} -${v}`).join("、");
-      const message = `🧪 開始精煉：${quote.recipe.name}（${args.batches} 批，${inText}），約 ${quote.hours.toFixed(1)} 個船員遊戲小時後產出 ${outText} 入庫。精煉期間航行照常，離線也會計時。`;
+      const refineXp = awardBestSkillXp(s, "refining", 5);
+      const message = `🧪 開始精煉：${quote.recipe.name}（${args.batches} 批，${inText}），約 ${quote.hours.toFixed(1)} 個船員遊戲小時後產出 ${outText} 入庫（精煉技能提升產量並縮短時間）。精煉期間航行照常，離線也會計時。${refineXp ? ` ${refineXp}。` : ""}`;
       s.lastSummary = message;
       await saveState(ctx, s);
       await addCommit(ctx, `開始精煉：${quote.recipe.name}（${args.batches} 批，${inText} → ${outText}）`);
@@ -3284,7 +4163,7 @@ export const Actions = {
       }
       const now = Date.now();
       const timely = explorationStatus(task, now) === "timely";
-      const landingFuel = task.fuelCost ?? 15;
+      const landingFuel = Math.max(1, Math.round((task.fuelCost ?? 15) * (1 - crewEffects(s).navigationFuelDiscount)));
       const burn = requireFuel(s, landingFuel, `偏航降落${task.sourceName}探險`);
       const puzzle = generateSlitherlink(args.size, () => rng(s));
       task.status = "active";
@@ -3343,12 +4222,14 @@ export const Actions = {
       pathHere(s, "exploration", `🎁 探險完成：${task.sourceName}`,
         `數迴答對領獎：食物 +${reward.food}、水 +${reward.water}、零件 +${reward.parts}、種子 +${reward.seeds}，燃料原料：${feedText}。`, "deviation", Date.now());
       s.explorationTasks = s.explorationTasks.filter((t) => t.id !== task.id);
+      awardBestSkillXp(s, "mining", 8);
+      awardBestSkillXp(s, "research", 4);
       s.explorationSolvedCount += 1;
       s.minigameLastAt = Date.now();
       const mins = task.startedAt ? Math.max(1, Math.round((Date.now() - task.startedAt) / 60000)) : 0;
       const message =
         `🎉 數迴完成！${task.sourceName}探險成功（${task.size}×${task.size}，用時約 ${mins} 分鐘` +
-        `${task.timelyLocked ? "，即時探險加成" : "，延後探險物資減半"}${task.hintsUsed > 0 ? `，使用 ${task.hintsUsed} 次提示` : ""}${task.answerRevealed ? "，曾付物資看答案" : ""}${heroEffects(s).explorationBonus > 0 ? `，英雄加成 +${Math.round(heroEffects(s).explorationBonus * 100)}%` : ""}）：` +
+        `${task.timelyLocked ? "，即時探險加成" : "，延後探險物資減半"}${task.hintsUsed > 0 ? `，使用 ${task.hintsUsed} 次提示` : ""}${task.answerRevealed ? "，曾付物資看答案" : ""}${heroEffects(s).explorationBonus + crewEffects(s).explorationBonus > 0 ? `，英雄與採礦技能加成 +${Math.round(Math.min(0.65, heroEffects(s).explorationBonus + crewEffects(s).explorationBonus) * 100)}%` : ""}）：` +
         `食物 +${reward.food}、水 +${reward.water}、零件 +${reward.parts}、種子 +${reward.seeds}，燃料原料入庫：${feedText}（可用燃料約 ${Math.floor(fuelAvailable(s))} 單位，可再探險約 ${Math.floor(fuelAvailable(s) / TYPICAL_LANDING_FUEL)} 次）。`;
       s.lastSummary = message;
       await saveState(ctx, s);
@@ -3663,7 +4544,8 @@ export const Actions = {
         plantedAt: Date.now(),
         harvestCount: 0,
       };
-      const message = `🌰 已在溫室第 ${args.plotIndex + 1} 格種下${crop.name}，約 ${crop.growDays} 個遊戲日後收成（太空溫室科技可加速）。`;
+      const plantXp = awardBestSkillXp(s, "botany", 3);
+      const message = `🌰 已在溫室第 ${args.plotIndex + 1} 格種下${crop.name}，約 ${crop.growDays} 個遊戲日後收成（太空溫室科技與種植技能可加速）。${plantXp ? ` ${plantXp}。` : ""}`;
       s.lastSummary = message;
       await saveState(ctx, s);
       await addCommit(ctx, `種植：${crop.name}（溫室第 ${args.plotIndex + 1} 格）`);
@@ -3691,7 +4573,8 @@ export const Actions = {
         const leftDays = ((matureSec - plant.growthSec) / 86400).toFixed(1);
         throw new Error(`${crop.name}還沒成熟，約再 ${leftDays} 個遊戲日可收成。`);
       }
-      const bonus = s.tech.includes("greenhouse") ? 1.25 : 1;
+      const bonus = (s.tech.includes("greenhouse") ? 1.25 : 1) * (1 + crewEffects(s).botanyYield);
+      const harvestXp = awardBestSkillXp(s, "botany", 6);
       const food = Math.round(crop.foodYield * bonus);
       const oxygen = Math.round(crop.oxygenYield * bonus);
       s.resources.food = res(s, "food") + food;
@@ -3701,11 +4584,11 @@ export const Actions = {
       if (crop.regrowDays > 0) {
         plant.harvestCount += 1;
         plant.growthSec = matureSec - crop.regrowDays * 86400;
-        message = `🧺 收成${crop.name}：食物 +${food}、氧氣 +${oxygen}。植株保留，約 ${crop.regrowDays} 個遊戲日後再結果。`;
+        message = `🧺 收成${crop.name}：食物 +${food}、氧氣 +${oxygen}（種植技能加成）。植株保留，約 ${crop.regrowDays} 個遊戲日後再結果。${harvestXp ? ` ${harvestXp}。` : ""}`;
       } else {
         s.resources.seeds = res(s, "seeds") + 1;
         s.greenhouse.plots[args.plotIndex] = null;
-        message = `🧺 收成${crop.name}：食物 +${food}、氧氣 +${oxygen}，並留種 +1 包種子，種植格已清空可再種。`;
+        message = `🧺 收成${crop.name}：食物 +${food}、氧氣 +${oxygen}（種植技能加成），並留種 +1 包種子，種植格已清空可再種。${harvestXp ? ` ${harvestXp}。` : ""}`;
       }
       s.lastSummary = message;
       await saveState(ctx, s);
@@ -4046,7 +4929,8 @@ export const Actions = {
       }
       const delta = clamp(args.delta, -1, 1);
       if (Math.abs(delta) < 0.05) throw new Error("搖桿偏航量太小，請往左或往右推多一點。");
-      const fuelCost = Math.max(1, Math.round(Math.abs(delta) * 10));
+      const fuelCost = Math.max(1, Math.round(Math.abs(delta) * 10 * (1 - crewEffects(s).navigationFuelDiscount)));
+      awardBestSkillXp(s, "navigation", 3);
       const burn = requireFuel(s, fuelCost, "搖桿偏航");
       const treasure = s.treasures.find(
         (x) => x.status === "available" && (!args.targetTreasureId || x.id === args.targetTreasureId),
@@ -4064,7 +4948,7 @@ export const Actions = {
       resolveTreasurePass(s, Date.now(), commits);
       const collectedTreasure = s.treasures.find((x) => x.status === "collected" && x.resolvedAt && Date.now() - x.resolvedAt < 5000);
       const aligned = treasure && treasure.status === "available"
-        ? Math.abs(s.shipLateral - treasure.lateral) <= 0.28
+        ? Math.abs(s.shipLateral - treasure.lateral) <= crewEffects(s).treasureRadius
         : false;
       const message =
         `🕹 搖桿偏航：往${direction}偏航（位置 ${before.toFixed(2)} → ${s.shipLateral.toFixed(2)}），原因：${reason}，耗燃料 ${fuelCost}（${burn.detail}），航程稍微拉長，之後自動修正回原航線。` +
@@ -4091,7 +4975,7 @@ export const Actions = {
   }),
 
   setBeamColor: defineAction({
-    description: "設定座艙武器光束顏色（藍／紅／金／紫／綠／七彩），保存在任務狀態，雷射、氣功波與飛彈尾焰都套用。",
+    description: "相容保留（已停用）：座艙光束顏色已改為依選擇的武器與研發進度自動分配（雷射藍→紫→金、飛彈紅→金→紫、氣功波金→紅→藍，最高階七彩），不需也不能手動設定；呼叫只回報說明，不改變任務狀態。",
     request: z.object({ token: tokenField, colorId: z.string().min(1).max(20) }),
     response: z.object({ ok: z.boolean(), message: z.string(), beamColor: z.string() }),
     async handler(ctx, args) {
@@ -4099,11 +4983,11 @@ export const Actions = {
       const s = await tick(ctx);
       const color = BEAM_COLORS.find((c) => c.id === args.colorId);
       if (!color) throw new Error("找不到這個光束顏色。");
-      s.beamColor = color.id;
-      const message = `武器光束顏色已設定為「${color.name}」，下次發射雷射／氣功波／飛彈都會是這個顏色。`;
-      await saveState(ctx, s);
-      ctx.invalidateQueries();
-      return { ok: true, message, beamColor: color.id };
+      // No-op for backward compatibility: color now follows the selected
+      // weapon and research stage automatically; legacy saved value stays
+      // untouched and ignored, mission never resets.
+      const message = "光束顏色已改為依選擇的武器與研發進度自動分配（隨研發新科技換色，最高階七彩），不需手動設定。";
+      return { ok: true, message, beamColor: s.beamColor };
     },
   }),
 
@@ -4151,23 +5035,27 @@ export const Actions = {
         throw new Error(`武器冷卻中，還需 ${((ev.cooldownUntil - now) / 1000).toFixed(1)} 秒才能再發射。`);
       }
       s.resources[weapon.ammoResource] = Math.max(0, ammoBefore - weapon.ammoCost);
-      ev.cooldownUntil = now + weapon.cooldownMs;
+      const weaponFx = crewEffects(s);
+      const effectiveCooldownMs = Math.round(weapon.cooldownMs * (1 - weaponFx.weaponCooldownDiscount));
+      ev.cooldownUntil = now + effectiveCooldownMs;
       ev.shotsLeft = Math.max(0, (ev.shotsLeft ?? 8) - 1);
 
       const missileSys = s.tech.includes("missileSys");
-      const radius = weapon.radius + (weaponId === "missile" && missileSys ? 0.05 : 0);
-      const bodyRadius = weapon.bodyRadius + (weaponId === "missile" && missileSys ? 0.04 : 0);
+      const radius = weapon.radius + (weaponId === "missile" && missileSys ? 0.05 : 0) + weaponFx.weaponRadius;
+      const bodyRadius = weapon.bodyRadius + (weaponId === "missile" && missileSys ? 0.04 : 0) + weaponFx.weaponRadius;
       const wp = weakPointAtTime(ev, now);
       const dist = Math.hypot(args.x - wp.x, args.y - wp.y);
       const enemy = ev.enemyName ?? "外星目標";
       const tier: "critical" | "weak" | "graze" | "miss" =
         dist <= 0.05 ? "critical" : dist <= radius ? "weak" : dist <= bodyRadius ? "graze" : "miss";
       const sysBonus = weaponId === "missile" && missileSys ? 15 : 0;
-      const damage =
+      const baseDamage =
         tier === "critical" ? weapon.damageCritical + sysBonus
         : tier === "weak" ? weapon.damageWeak + sysBonus
         : tier === "graze" ? weapon.damageGraze + Math.round(sysBonus / 2)
         : 0;
+      const damage = Math.round(baseDamage * (1 + weaponFx.weaponDamage));
+      if (tier !== "miss") awardBestSkillXp(s, "weapons", tier === "critical" ? 8 : 5);
       ev.enemyHp = Math.max(0, (ev.enemyHp ?? 100) - damage);
       const defeated = ev.enemyHp <= 0;
       const defense = (s.tech.includes("shield") ? 0.45 : 1) * (s.tech.includes("armor") ? 0.6 : 1) * (heroPresent(s, "thor") ? 0.5 : 1);
@@ -4234,7 +5122,7 @@ export const Actions = {
         enemyHp: ev.enemyHp ?? 0,
         enemyMaxHp: ev.enemyMaxHp ?? 100,
         shotsLeft: ev.shotsLeft ?? 0,
-        cooldownMs: weapon.cooldownMs,
+        cooldownMs: effectiveCooldownMs,
         missiles: Math.floor(res(s, "missiles")),
         power: Math.floor(res(s, "power")),
         defeated,
